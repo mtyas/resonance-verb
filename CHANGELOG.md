@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Follow**: recognises the chord (or the notes) in the input or the sidechain and opens the matching strings
+  between Low and High. Follow Time sets how long a change must last.
+- Scala scales (`.scl`), keyboard maps (`.kbm`), built-in scales and MTS-ESP, saved with the session.
+- New factory preset: *Follow the Chords*.
+
 ## 0.9.0 (first public release)
 
 ### Engine

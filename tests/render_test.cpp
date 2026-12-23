@@ -351,6 +351,51 @@ static void testPerformance()
     const double eNone  = lastHalfSecond (p, true, false, false, {});
     check (eScale > 1e-3 && eNone == 0.0, "Scale mode resonates without any MIDI", fmt ("energy %.3g vs %.3g in MIDI mode, no keys", eScale, eNone));
 
+    // ---- Follow: chords in the input open their strings
+    {
+        static ResonanceVerbCore follower;
+        CoreParams fp = p; fp.follow = 1; fp.scaleLow = 48; fp.scaleHigh = 71;
+        follower.prepare (kSr);
+        auto play = [&] (std::vector<int> notes, double seconds, bool toSidechain)
+        {
+            const int N = 256;
+            static double phase[128] {};
+            for (int b = 0; b < (int) (seconds * kSr) / N; ++b)
+            {
+                std::vector<float> a ((size_t) N), quiet ((size_t) N);
+                for (int n : notes)
+                    for (int i = 0; i < N; ++i)
+                    {
+                        phase[n] += 440.0 * std::exp2 ((n - 69) / 12.0) / kSr;
+                        phase[n] -= std::floor (phase[n]);
+                        a[(size_t) i] += 0.1f * (float) (2.0 * phase[n] - 1.0);
+                    }
+                follower.setParams (fp);
+                if (toSidechain) follower.process (quiet.data(), nullptr, N, a.data(), nullptr);
+                else             follower.process (a.data(), nullptr, N);
+            }
+        };
+        auto opened = [&] (std::vector<int> classes)
+        {
+            for (int n = 48; n <= 71; ++n)
+                if (follower.isStringOpen (n) != (std::count (classes.begin(), classes.end(), n % 12) > 0)) return false;
+            return ! follower.isStringOpen (47) && ! follower.isStringOpen (72);
+        };
+        play ({ 48, 60, 64, 67 }, 0.6, false);
+        const bool c = opened ({ 0, 4, 7 });
+        play ({ 45, 60, 64, 69 }, 0.8, false);
+        const bool am = opened ({ 9, 0, 4 });
+        play ({}, 2.0, false);
+        const bool kept = opened ({ 9, 0, 4 });
+        check (c && am && kept, "Follow: C, then A minor; silence keeps the strings", c && am ? (kept ? "right strings" : "closed in silence") : "wrong strings");
+        fp.follow = 4;
+        play ({ 62, 69 }, 0.8, true);
+        check (opened ({ 2, 9 }), "Follow: notes from the sidechain", opened ({ 2, 9 }) ? "D and A" : "wrong strings");
+        fp.follow = 0;
+        play ({ 62, 69 }, 0.1, false);
+        check (opened ({}) , "Follow off closes the strings", "");
+    }
+
     CoreParams sc = p; sc.exciteSource = InputStage::Sidechain;
     const double eMainOnly = lastHalfSecond (sc, true, false, true, { 60, 64, 67 });
     const double eScOnly   = lastHalfSecond (sc, false, true, true, { 60, 64, 67 });

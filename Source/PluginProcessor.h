@@ -5,6 +5,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "dsp/ResonanceVerbCore.h"
 #include "PresetManager.h"
+#include "NoteTuning.h"
 
 class ResonanceVerbProcessor final : public juce::AudioProcessor,
                                      private juce::AudioProcessorParameter::Listener,
@@ -74,6 +75,9 @@ public:
     {
         return note >= 0 && note < 128 ? stringEnergy[(size_t) note].load (std::memory_order_relaxed) : 0.0f;
     }
+    /** The chord that Follow has found, e.g. "Cmaj7", or an empty string */
+    juce::String getFollowedChordName() const;
+    NoteTuning noteTuning;   // Scala scales and MTS-ESP; saved with the session
     bool isStringOpen (int note) const noexcept
     {
         return note >= 0 && note < 128 && stringOpen[(size_t) note].load (std::memory_order_relaxed);
@@ -93,7 +97,7 @@ private:
 
     rv::ResonanceVerbCore core;
     rv::CoreParams params;
-    std::atomic<int> activeVoices { 0 };
+    std::atomic<int> activeVoices { 0 }, followedChord { -1 };
     std::array<std::atomic<float>, 128> stringEnergy {};
     std::array<std::atomic<bool>, 128> stringOpen {};
     juce::AudioBuffer<float> sidechainCopy;   // sidechain channels may alias main outputs
@@ -131,7 +135,7 @@ private:
             *mode, *scaleRoot, *scale, *scaleLow, *scaleHigh, *pedal, *freeze,
             *blur, *blurSize, *blurTail, *blurMod,
             *preDelay, *lowCut, *tilt, *duck, *duckRel,
-            *thr, *ratio, *atk, *rel, *makeup, *width, *mix, *out;
+            *thr, *ratio, *atk, *rel, *makeup, *width, *mix, *out, *follow, *followTime;
     } raw {};
 
     JUCE_DECLARE_WEAK_REFERENCEABLE (ResonanceVerbProcessor)

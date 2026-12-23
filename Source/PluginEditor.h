@@ -2,6 +2,7 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include "TuningButton.h"
 
 namespace rvui
 {
@@ -66,6 +67,8 @@ public:
     void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     void setLearnMode (bool);
+    /** Adds a component that is not a parameter after the last control */
+    void addExtra (std::unique_ptr<juce::Component>, const juce::String& label, int span);
 
 private:
     struct Control
@@ -127,7 +130,8 @@ private:
     juce::Rectangle<int> meterArea, panelArea;
     bool learnMode = false;
     int lastMapVersion = -1, lastLearnTarget = -2;
-    juce::String lastPresetText;
+    juce::String lastPresetText, lastChordText;
+    TuningButton* tuningButton = nullptr;   // owned by the Tuning panel
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ResonanceVerbEditor)
 };

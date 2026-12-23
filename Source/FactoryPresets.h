@@ -83,6 +83,10 @@ inline const std::vector<FactoryPreset>& factoryPresets()
           "Strings are played by the sidechain input: route a drum bus there to pulse a C-minor-9 pad.",
           { { "exciteSrc", 1 }, { "mode", 2 }, { "scaleRoot", 0 }, { "scale", 20 }, { "scaleLow", 36 },
             { "scaleHigh", 84 }, { "decay", 9 }, { "halo", 0.4f }, { "mix", 0.6f } } },
+        { "Follow the Chords", "Keys",
+          "Listens to the input and opens the strings of the chord it hears. Good on guitars, keys and synths.",
+          { { "follow", 1 }, { "scaleLow", 36 }, { "scaleHigh", 84 }, { "decay", 7 }, { "release", 0.6f },
+            { "halo", 0.35f }, { "duck", 0.25f }, { "mix", 0.45f } } },
     };
     return list;
 }

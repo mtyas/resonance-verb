@@ -176,6 +176,48 @@ int main()
         check (p.getCcForParameter (decayIndex) == 21, "Channel-mode CCs (120-127) are not learnable");
     }
 
+    std::puts ("Tuning");
+    {
+        ResonanceVerbProcessor a;
+        isolate (a, dir);
+        a.prepareToPlay (48000.0, 512);
+        check (a.noteTuning.setScale (NoteTuning::getEqualScale (19), "19 equal steps").isEmpty(), "Scala scale loads");
+        // Ring the string of MIDI note 70: one step above A in 19 equal steps is not B flat
+        gestureSet (a, "mix", 1.0f); gestureSet (a, "blur", 0.0f); gestureSet (a, "unison", 0.0f); gestureSet (a, "inharm", 0.0f);
+        auto frequency = [] (ResonanceVerbProcessor& q)
+        {
+            juce::Random rng (2);
+            std::vector<float> out;
+            for (int b = 0; b < 200; ++b)
+            {
+                juce::AudioBuffer<float> buffer (2, 512);
+                for (int ch = 0; ch < 2; ++ch) for (int i = 0; i < 512; ++i) buffer.setSample (ch, i, b < 40 ? 0.2f * (rng.nextFloat() - 0.5f) : 0.0f);
+                juce::MidiBuffer midi;
+                if (b == 0) midi.addEvent (juce::MidiMessage::noteOn (1, 70, 1.0f), 0);
+                q.processBlock (buffer, midi);
+                if (b >= 60) out.insert (out.end(), buffer.getReadPointer (0), buffer.getReadPointer (0) + 512);
+            }
+            double best = 0, found = 0;
+            for (double f = 430; f < 480; f += 0.25)
+            {
+                double re = 0, im = 0;
+                for (size_t i = 0; i < out.size(); ++i) { re += out[i] * std::cos (6.283185307 * f * (double) i / 48000.0); im += out[i] * std::sin (6.283185307 * f * (double) i / 48000.0); }
+                if (re * re + im * im > best) { best = re * re + im * im; found = f; }
+            }
+            return found;
+        };
+        const double expected = 440.0 * std::exp2 (1.0 / 19.0), got = frequency (a);
+        check (std::abs (got - expected) < 0.6, "Strings ring at the scale's pitch",
+               juce::String (got, 2) + " Hz, expected " + juce::String (expected, 2));
+        juce::MemoryBlock state;
+        a.getStateInformation (state);
+        ResonanceVerbProcessor b;
+        isolate (b, dir);
+        b.setStateInformation (state.getData(), (int) state.getSize());
+        b.noteTuning.update();   // normally done by processBlock
+        check (b.noteTuning.getName() == "19 equal steps" && std::abs (b.noteTuning.getFrequency (70.0f) - expected) < 0.01, "Scale restored with the session");
+    }
+
     std::puts ("Session state");
     {
         juce::MemoryBlock state;

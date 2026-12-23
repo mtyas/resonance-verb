@@ -144,8 +144,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout ResonanceVerbProcessor::crea
                    fp ("mix",       "Dry/Wet",        NR (0.0f, 1.0f), 0.5f, "%"),
                    fp ("out",       "Output Gain",    NR (-24.0f, 12.0f), 0.0f, "dB"));
 
+    // Added after 0.9.0: last, so that the older parameters keep their places
+    auto follow = std::make_unique<juce::AudioProcessorParameterGroup> ("follow", "Follow", "|");
+    follow->addChild (std::make_unique<APC> (juce::ParameterID { "follow", 1 }, "Follow",
+                                             juce::StringArray { "Off", "Chord", "Notes", "Chord (Sidechain)", "Notes (Sidechain)" }, 0),
+                      fp ("followTime", "Follow Time", skewed (0.02f, 2.0f, 0.3f), 0.15f, "s"));
+
     l.add (std::move (input), std::move (perf), std::move (res), std::move (character), std::move (tune),
-           std::move (blur), std::move (space), std::move (out));
+           std::move (blur), std::move (space), std::move (out), std::move (follow));
     return l;
 }
 
@@ -166,7 +172,7 @@ ResonanceVerbProcessor::ResonanceVerbProcessor()
             p ("blur"), p ("blurSize"), p ("blurTail"), p ("blurMod"),
             p ("preDelay"), p ("lowCut"), p ("tilt"), p ("duck"), p ("duckRel"),
             p ("compThr"), p ("compRatio"), p ("compAtk"), p ("compRel"), p ("makeup"),
-            p ("width"), p ("mix"), p ("out") };
+            p ("width"), p ("mix"), p ("out"), p ("follow"), p ("followTime") };
 
     parameterList = getParameters();
     gestureStartValues.resize ((size_t) parameterList.size());
@@ -421,6 +427,13 @@ void ResonanceVerbProcessor::pullParameters()
     p.tuning.temperament  = (rv::Temperament) (int) raw.temper->load();
     p.tuning.root         = (int) raw.root->load();
     p.tuning.stretch      = raw.stretch->load();
+    noteTuning.update();
+    p.tuning.useNoteTable = noteTuning.isActive();
+    if (p.tuning.useNoteTable)
+        for (int n = 0; n < 128; ++n)
+            p.tuning.noteHz[(size_t) n] = (float) noteTuning.getFrequency ((float) n);
+    p.follow              = (int) raw.follow->load();
+    p.followSeconds       = raw.followTime->load();
 
     p.blurAmount      = raw.blur->load();
     p.blurSize        = raw.blurSize->load();
@@ -467,6 +480,8 @@ void ResonanceVerbProcessor::handleMidi (const juce::MidiMessage& m)
         }
     }
 
+    if (m.isNoteOn() && ! noteTuning.isNoteUsed (m.getNoteNumber()))
+        return;   // a key that the keyboard map leaves silent
     if (m.isNoteOn())
         core.noteOn (m.getNoteNumber(), m.getFloatVelocity());
     else if (m.isNoteOff())
@@ -534,11 +549,19 @@ void ResonanceVerbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
                       scL != nullptr ? scL + pos : nullptr, scR != nullptr ? scR + pos : nullptr);
 
     activeVoices.store (core.getActiveVoices(), std::memory_order_relaxed);
+    followedChord.store (core.getFollowedChord(), std::memory_order_relaxed);
     for (int note = 0; note < 128; ++note)
     {
         stringEnergy[(size_t) note].store (core.getStringEnergy (note), std::memory_order_relaxed);
         stringOpen[(size_t) note].store (core.isStringOpen (note), std::memory_order_relaxed);
     }
+}
+
+juce::String ResonanceVerbProcessor::getFollowedChordName() const
+{
+    const int chord = followedChord.load (std::memory_order_relaxed);
+    if (chord < 0) return {};
+    return noteNames()[chord % 12] + rv::ChordFollower::shapes()[(size_t) (chord / 12)].suffix;
 }
 
 juce::AudioProcessorEditor* ResonanceVerbProcessor::createEditor()
@@ -571,6 +594,8 @@ void ResonanceVerbProcessor::getStateInformation (juce::MemoryBlock& dest)
     auto* midiMap = root.createNewChildElement ("MIDIMAP");
     midiMap->setAttribute ("map", midiMapToString());
 
+    root.createNewChildElement ("TUNING")->setAttribute ("data", noteTuning.toText());
+
     // Always written (deterministic output whichever thread the host saves from).
     if (juce::MessageManager::existsAndIsCurrentThread())
     {
@@ -598,6 +623,9 @@ void ResonanceVerbProcessor::setStateInformation (const void* data, int size)
 
     if (auto* m = xml->getChildByName ("MIDIMAP"))
         midiMapFromString (m->getStringAttribute ("map"));
+
+    if (auto* t = xml->getChildByName ("TUNING")) noteTuning.fromText (t->getStringAttribute ("data"));
+    else noteTuning.setStandard();
 
     const auto presetKey = xml->getChildByName ("PRESET") != nullptr
                          ? xml->getChildByName ("PRESET")->getStringAttribute ("key") : juce::String();

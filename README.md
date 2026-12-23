@@ -31,9 +31,12 @@ soundboard, and strings that pass energy to one another through the bridge.
 **Playing the strings**
 - **MIDI**: hold notes to lift dampers. **Latch**: play a chord once and it stays open. **Scale**: pick a key and
   scale (22 scales and chords), no MIDI needed.
+- **Follow**: the plugin listens to the input or the sidechain, recognises the chord or the notes, and opens the
+  matching strings. No MIDI, no key to choose.
 - Velocity, pitch bend, continuous **half-pedal** (CC64 or an automatable Pedal control) and **Freeze**.
 - A **sidechain** input can play the strings while the main input passes through dry.
-- Tuning: A4 reference, Equal / Just / Pythagorean / ¼-comma Meantone / Werckmeister III, and octave stretch.
+- Tuning: A4 reference, Equal / Just / Pythagorean / ¼-comma Meantone / Werckmeister III, and octave stretch; or
+  any **Scala** scale (`.scl`, `.kbm`) or **MTS-ESP**.
 
 **Sound shaping and mixing**
 - Input high/low-pass and drive; **Blur** (modulated allpass diffusion and a short diffuse tail).
@@ -43,7 +46,7 @@ soundboard, and strings that pass energy to one another through the bridge.
 
 **Workflow**
 - **Undo / redo** for every edit and preset load (⌘Z / ⇧⌘Z, Ctrl+Z / Ctrl+Y).
-- **Preset browser** with 17 factory presets, user presets, categories, search, favourites, import and Show Folder.
+- **Preset browser** with 18 factory presets, user presets, categories, search, favourites, import and Show Folder.
 - **MIDI learn on every control**, with mappings saved in your session and an optional default mapping.
 - An 88-key display showing which strings are open and how hard each one is ringing.
 

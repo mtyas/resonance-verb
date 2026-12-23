@@ -33,6 +33,18 @@ amber glow shows how strongly it is ringing. You can also click the keys to open
 Scale mode includes 22 scales and chords, from *Chromatic (all strings)* to *Open Fifths*. At most 56 strings
 stay open in Scale mode, which leaves room for MIDI notes and ringing tails.
 
+### Follow: strings that open by themselves
+
+Set **Input › Follow** to *Chord* and the plugin listens to the input, works out which chord is playing and opens its
+strings between **Low** and **High**. The chord's name appears under the title. It knows major, minor, 7, maj7, m7,
+sus2, sus4 and diminished chords. *Notes* opens every strong note instead, which suits single lines and unusual
+harmony. The two *(Sidechain)* choices listen to the sidechain: send your keyboard part there and the vocal on the
+main input rings in key.
+
+Follow works on top of any **Mode**, so held keys still add strings. **Follow Time** is how long a new chord must last
+before the strings change: short for fast changes, longer to ignore passing notes. When the input goes quiet or has no
+clear pitch, such as drums, the last strings stay open.
+
 ## Pedal, Freeze and the sidechain
 
 - **Pedal** (and MIDI **CC64**) is continuous, like a real sustain pedal. Below about 20 % the dampers grip
@@ -51,7 +63,7 @@ stay open in Scale mode, which leaves room for MIDI notes and ringing tails.
 |---|---|---|
 | Mode | MIDI / MIDI Latch / Scale (MIDI) | How strings are opened (see above) |
 | Scale, Root | 22 scales, C–B (Major, C) | Scale mode's pitch set |
-| Low, High | A0–C8 (C2, C6) | Scale mode's range |
+| Low, High | A0–C8 (C2, C6) | The range for Scale mode and Follow |
 | Pedal | 0–100 % (0) | Continuous sustain pedal / half-pedal |
 | Freeze (header) | Off / On | Hold everything that's ringing |
 
@@ -63,6 +75,8 @@ stay open in Scale mode, which leaves room for MIDI notes and ringing tails.
 | Drive | 0–24 dB (0) | Asymmetric saturation adds harmonics, so more strings get excited |
 | Excite | −24…+24 dB (0) | How hard the input drives the strings |
 | Source | Main / Sidechain / Both (Main) | What drives the strings |
+| Follow | Off / Chord / Notes, from the input or the sidechain (Off) | Opens the strings of what it hears |
+| Follow Time | 0.02–2 s (0.15) | How long a change must last before the strings follow |
 | Pre-Delay (Space & Tone) | 0–250 ms (0) | Delays the strings' response; the dry signal is unaffected |
 
 ### Strings
@@ -94,6 +108,7 @@ stay open in Scale mode, which leaves room for MIDI notes and ringing tails.
 | Stretch | 0–100 % (50) | Piano-style octave stretch (up to ±30 ct at the extremes) |
 | Bend | 0–24 st (2) | Pitch-bend range; all strings bend together, glitch-free |
 | Temperament, Temp. Root | Equal, Just, Pythagorean, ¼-comma Meantone, Werckmeister III | Historical tunings, anchored at A4 |
+| Scale (button) | Standard | Built-in scales, equal divisions, Scala files (`.scl`, `.kbm`) and MTS-ESP. While one is in use it replaces A4, Stretch and Temperament. Saved with the session, not with presets |
 
 ### Blur
 | Control | Range (default) | What it does |

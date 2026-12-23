@@ -244,10 +244,25 @@ Panel::Panel (juce::String t, ResonanceVerbProcessor& p,
     }
 }
 
+void Panel::addExtra (std::unique_ptr<juce::Component> component, const juce::String& text, int span)
+{
+    auto c = std::make_unique<Control>();
+    c->label = std::make_unique<juce::Label> (juce::String(), text);
+    c->label->setJustificationType (juce::Justification::centred);
+    c->label->setFont (juce::FontOptions (12.0f));
+    c->label->setColour (juce::Label::textColourId, colours::dimText);
+    c->label->setInterceptsMouseClicks (false, false);
+    c->widget = std::move (component);
+    c->span = span;
+    addAndMakeVisible (*c->label);
+    addAndMakeVisible (*c->widget);
+    controls.push_back (std::move (c));
+}
+
 void Panel::setLearnMode (bool on)
 {
     learnMode = on;
-    for (auto& c : controls) c->overlay->setVisible (on);
+    for (auto& c : controls) if (c->overlay != nullptr) c->overlay->setVisible (on);
     repaint();
 }
 
@@ -268,7 +283,7 @@ void Panel::paintOverChildren (juce::Graphics& g)
     if (learnMode) return;   // overlays show the mappings
     g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
     for (auto& c : controls)
-        if (const int cc = proc.getCcForParameter (c->parameterIndex); cc >= 0)
+        if (const int cc = c->parameterIndex >= 0 ? proc.getCcForParameter (c->parameterIndex) : -1; cc >= 0)
         {
             const auto badge = c->label->getBounds().removeFromRight (34).withHeight (14).toFloat();
             g.setColour (colours::brass.withAlpha (0.25f));
@@ -296,7 +311,7 @@ void Panel::resized()
         auto cell = juce::Rectangle<int> (area.getX() + col * cellW, area.getY() + row * rowH, cellW * c->span, rowH).reduced (3);
         if (dynamic_cast<juce::Slider*> (c->widget.get()) != nullptr && cell.getHeight() > 92)
             cell = cell.withSizeKeepingCentre (cell.getWidth(), 92);           // consistent knob size
-        c->overlay->setBounds (cell);
+        if (c->overlay != nullptr) c->overlay->setBounds (cell);
         c->label->setBounds (cell.removeFromTop (16));
         if (dynamic_cast<juce::Slider*> (c->widget.get()) != nullptr)
             c->widget->setBounds (cell.withSizeKeepingCentre (cell.getWidth(), juce::jmin (cell.getHeight(), 76)));
@@ -351,7 +366,7 @@ ResonanceVerbEditor::ResonanceVerbEditor (ResonanceVerbProcessor& p)
         { "scaleRoot", "Root" }, { "scaleLow", "Low" }, { "scaleHigh", "High" } }));
     panels.push_back (std::make_unique<P> ("Input", proc, L {
         { "inHP", "High-Pass" }, { "inLP", "Low-Pass" }, { "drive", "Drive" }, { "excite", "Excite" },
-        { "exciteSrc", "Source" } }));
+        { "exciteSrc", "Source" }, { "follow", "Follow" }, { "followTime", "Follow Time" } }));
     panels.push_back (std::make_unique<P> ("Strings", proc, L {
         { "decay", "Decay" }, { "release", "Damper" }, { "hfDamp", "HF Damp" }, { "bright", "Bright" },
         { "detune", "Detune" }, { "inharm", "Inharm." }, { "velSens", "Velocity" }, { "spread", "Spread" },
@@ -362,6 +377,13 @@ ResonanceVerbEditor::ResonanceVerbEditor (ResonanceVerbProcessor& p)
     panels.push_back (std::make_unique<P> ("Tuning", proc, L {
         { "a4", "A4" }, { "stretch", "Stretch" }, { "bendRange", "Bend" },
         { "temper", "Temperament" }, { "root", "Temp. Root" } }));
+    {
+        auto button = std::make_unique<TuningButton> (proc.noteTuning, "Standard");
+        button->setTooltip ("Scala scales, keyboard maps and MTS-ESP. When one is in use, it replaces A4, Stretch and Temperament.");
+        button->onTuningChanged = [&p] { p.updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true)); };
+        tuningButton = button.get();
+        panels.back()->addExtra (std::move (button), "Scale", 2);
+    }
     panels.push_back (std::make_unique<P> ("Blur", proc, L {
         { "blur", "Amount" }, { "blurSize", "Size" }, { "blurTail", "Tail" }, { "blurMod", "Motion" } }));
     panels.push_back (std::make_unique<P> ("Space & Tone", proc, L {
@@ -500,7 +522,8 @@ void ResonanceVerbEditor::paint (juce::Graphics& g)
     g.drawText ("RESONANCE VERB", title.removeFromTop (26), juce::Justification::bottomLeft);
     g.setColour (rvui::colours::dimText);
     g.setFont (juce::FontOptions (11.5f));
-    g.drawText ("sympathetic string resonator", title, juce::Justification::topLeft);
+    g.setColour (lastChordText.isEmpty() ? rvui::colours::dimText : rvui::colours::brass);
+    g.drawText (lastChordText.isEmpty() ? juce::String ("sympathetic string resonator") : lastChordText, title, juce::Justification::topLeft);
 
     auto m = meterArea;
     g.setColour (rvui::colours::ivory);
@@ -582,6 +605,19 @@ void ResonanceVerbEditor::timerCallback()
     keyboard.repaint();
     repaint (meterArea);
     updateUndoButtons();
+
+    const int follow = (int) proc.apvts.getRawParameterValue ("follow")->load();
+    const auto chord = proc.getFollowedChordName();
+    const auto chordText = follow == 0 ? juce::String()
+                         : follow % 2 == 0 ? juce::String ("Following the notes")
+                         : chord.isEmpty() ? juce::String ("Listening for a chord") : "Following: " + chord;
+    if (chordText != lastChordText)
+    {
+        lastChordText = chordText;
+        repaint (0, 0, 240, 52);
+    }
+    if (tuningButton != nullptr)
+        tuningButton->setButtonText (proc.noteTuning.isMtsConnected() ? juce::String ("MTS-ESP") : proc.noteTuning.getName());
 
     auto& pm = proc.getPresetManager();
     const auto text = pm.getCurrent().name + (pm.isModified() ? " *" : "");
