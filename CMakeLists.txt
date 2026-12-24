@@ -98,6 +98,10 @@ if(RV_BUILD_PLUGIN)
     endforeach()
     target_sources(rv_plugin_tests PRIVATE tests/plugin_tests.cpp)
     target_sources(rv_ui_snapshot PRIVATE tests/ui_snapshot.cpp)
+    # Windows gives a program 1 MB of stack, macOS and Linux 8 MB. The tests keep whole plugins there
+    if(MSVC)
+        target_link_options(rv_plugin_tests PRIVATE /STACK:8388608)
+    endif()
 
     # Minimal CLAP host: randomise parameters via process(), save, reload, compare.
     add_executable(rv_clap_state_check tests/clap_state_check.cpp)
