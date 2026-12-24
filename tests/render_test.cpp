@@ -197,6 +197,28 @@ static void testDecayAndDamper()
     check (d8 > d1 + 5, "Upper partials decay faster", fmt ("partial1 %.1f dB/s, partial8 %.1f dB/s", d1, d8));
 }
 
+static void testDecayCurve()
+{
+    std::puts ("Decay by register");
+    ResonatorSettings s; s.maxUnison = 1; s.hfDamping = 0; s.decaySeconds = 4; s.inharmonicity = 0; s.doubleDecay = 0; s.halo = 0;
+    Tuning t; t.stretch = 0;
+    const int N = (int) (kSr * 2);
+    const auto fall = [&] (int note)   // dB per second
+    {
+        const double f = t.frequency (note);
+        auto y = renderBank (s, t, N, [&] (ResonatorBank& b, int pos) { if (pos == 0) b.noteOn (note, 1); }, false);
+        return goertzelDb (y.data() + 14400, 9600, f) - goertzelDb (y.data() + 62400, 9600, f);
+    };
+    const double low = fall (42), mid = fall (60), high = fall (78);
+    s.decayCurve = { 1.0f, 4.0f, 1.0f, 0.5f, 1.0f };
+    const double low2 = fall (42), mid2 = fall (60), high2 = fall (78), between = fall (51);
+    check (std::abs (low / low2 - 4.0) < 0.3 && std::abs (mid2 - mid) < 0.05 && std::abs (high2 / high - 2.0) < 0.15,
+           "Each register follows its point", fmt ("F#2 x%.2f, C4 x%.2f, F#5 x%.2f", low / low2, mid / mid2, high / high2));
+    s.decayCurve = {  1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+    check (std::abs (fall (51) / between - 2.0) < 0.15, "Half-way between two points is their middle", fmt ("x%.2f (expect 2)", fall (51) / between));
+    check (s.decayFactor (0) == 1.0f && s.decayFactor (127) == 1.0f, "A flat curve changes nothing", "");
+}
+
 static void testPitchBend()
 {
     std::puts ("Pitch bend (A4 held, +2 semitones)");
@@ -865,6 +887,7 @@ int main (int argc, char** argv)
     testSelectivity();
     testInharmonicity();
     testDecayAndDamper();
+    testDecayCurve();
     testPitchBend();
     testUnisonBeating();
     testBlur();

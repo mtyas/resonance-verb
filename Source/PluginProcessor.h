@@ -51,6 +51,9 @@ public:
     //      automation and MIDI-CC movements are deliberately not recorded.
     juce::UndoManager& getUndoManager() noexcept { return undoManager; }
     ABCompare& getABCompare() noexcept { return abCompare; }
+    /** Gestures of several parameters that belong together become one undo step */
+    void setJoinGestures (bool on) noexcept { joinGestures = on; joinedOne = false; }
+    static juce::String decayPointId (int i) { return "decay" + juce::String (i + 1); }
     std::vector<float> captureValues() const;
     void applyValuesWithUndo (const juce::String& actionName, const std::vector<float>& values);
 
@@ -127,6 +130,7 @@ private:
     juce::Array<juce::AudioProcessorParameter*> parameterList;
     std::array<std::atomic<int>, 128> ccToParam;
     std::atomic<int> learnTarget { -1 };
+    bool joinGestures = false, joinedOne = false;
     std::atomic<int> midiMapVersion { 0 };
 
     struct Raw
@@ -139,6 +143,7 @@ private:
             *blur, *blurSize, *blurTail, *blurMod,
             *preDelay, *lowCut, *tilt, *duck, *duckRel,
             *thr, *ratio, *atk, *rel, *makeup, *width, *mix, *out, *follow, *followTime, *strSet, *prepared, *bow;
+        std::array<std::atomic<float>*, rv::ResonatorSettings::kDecayPoints> decayPoints;
     } raw {};
 
     JUCE_DECLARE_WEAK_REFERENCEABLE (ResonanceVerbProcessor)

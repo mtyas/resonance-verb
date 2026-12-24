@@ -157,8 +157,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout ResonanceVerbProcessor::crea
                     fp ("prepared", "Prepared", NR (0.0f, 1.0f), 0.0f, "%"),
                     fp ("bow",      "E-Bow",    NR (0.0f, 1.0f), 0.0f, "%"));
 
+    auto curve = std::make_unique<juce::AudioProcessorParameterGroup> ("decayCurve", "Decay by Register", "|");
+    for (int i = 0; i < rv::ResonatorSettings::kDecayPoints; ++i)
+    {
+        static const char* names[] = { "Decay Lowest", "Decay Low", "Decay Middle", "Decay High", "Decay Highest" };
+        curve->addChild (fp (decayPointId (i).toRawUTF8(), names[i], skewed (0.1f, 10.0f, 1.0f), 1.0f, "x"));
+    }
+
     l.add (std::move (input), std::move (perf), std::move (res), std::move (character), std::move (tune),
-           std::move (blur), std::move (space), std::move (out), std::move (follow), std::move (more));
+           std::move (blur), std::move (space), std::move (out), std::move (follow), std::move (more), std::move (curve));
     return l;
 }
 
@@ -180,7 +187,8 @@ ResonanceVerbProcessor::ResonanceVerbProcessor()
             p ("preDelay"), p ("lowCut"), p ("tilt"), p ("duck"), p ("duckRel"),
             p ("compThr"), p ("compRatio"), p ("compAtk"), p ("compRel"), p ("makeup"),
             p ("width"), p ("mix"), p ("out"), p ("follow"), p ("followTime"),
-            p ("strSet"), p ("prepared"), p ("bow") };
+            p ("strSet"), p ("prepared"), p ("bow"),
+            { p ("decay1"), p ("decay2"), p ("decay3"), p ("decay4"), p ("decay5") } };
 
     parameterList = getParameters();
     gestureStartValues.resize ((size_t) parameterList.size());
@@ -275,7 +283,8 @@ void ResonanceVerbProcessor::parameterGestureChanged (int index, bool starting)
         }
         const float from = gestureStartValues[(size_t) index], to = param->getValue();
         if (std::abs (from - to) < 1.0e-7f) return;
-        undoManager.beginNewTransaction (param->getName (64));
+        if (! joinGestures || ! std::exchange (joinedOne, true))
+            undoManager.beginNewTransaction (param->getName (64));
         undoManager.perform (new ParamChangeAction (*this, index, from, to));
     };
 
@@ -429,6 +438,11 @@ void ResonanceVerbProcessor::pullParameters()
     p.res.stringSet      = (int) raw.strSet->load();
     p.res.prepared       = raw.prepared->load();
     p.res.bow            = raw.bow->load();
+    for (size_t i = 0; i < p.res.decayCurve.size(); ++i)
+    {
+        const float factor = raw.decayPoints[i]->load();
+        p.res.decayCurve[i] = std::abs (factor - 1.0f) < 1.0e-4f ? 1.0f : factor;   // back from 0..1 it is not quite 1
+    }
     p.body               = raw.body->load();
     p.bodySize           = raw.bodySize->load();
     p.bleed              = raw.bleed->load();

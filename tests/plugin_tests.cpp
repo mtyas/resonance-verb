@@ -3,6 +3,7 @@
 // session state. Uses a temporary preset folder and settings file; never touches the
 // user's real presets, settings or Trash.
 #include "PluginProcessor.h"
+#include "PluginEditor.h"
 #include "ABCompareTest.h"
 
 namespace
@@ -239,6 +240,41 @@ int main()
         b.setStateInformation (state.getData(), (int) state.getSize());
         b.noteTuning.update();   // normally done by processBlock
         check (b.noteTuning.getName() == "19 equal steps" && std::abs (b.noteTuning.getFrequency (70.0f) - expected) < 0.01, "Scale restored with the session");
+    }
+
+    std::puts ("Decay curve");
+    {
+        ResonanceVerbProcessor c;
+        isolate (c, dir);
+        juce::MidiKeyboardState keys;
+        std::unique_ptr<juce::AudioProcessorEditor> window (c.createEditor());
+        rvui::DecayCurve* curve = nullptr;
+        for (auto* child : window->getChildren())
+            if (auto* d = dynamic_cast<rvui::DecayCurve*> (child)) curve = d;
+        check (curve != nullptr && curve->getHeight() >= 36, "It is in the window");
+        const auto at = [&] (int i) { return real (c, ("decay" + juce::String (i)).toRawUTF8()); };
+        const auto flat = [&] { bool f = true; for (int i = 1; i <= 5; ++i) f &= std::abs (at (i) - 1.0f) < 1e-4f; return f; };
+        const auto mouse = [&] (float x, float y)
+        {
+            const auto now = juce::Time::getCurrentTime();
+            return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), { x, y }, juce::ModifierKeys::leftButtonModifier, 1, 0, 0, 0, 0, curve, curve, now, { x, y }, now, 1, true);
+        };
+        const float w = (float) curve->getWidth(), h = (float) curve->getHeight();
+        curve->mouseDown (mouse (0, 4));
+        curve->mouseDrag (mouse (w, h - 4));   // one quick stroke from long to short
+        curve->mouseUp (mouse (w, h - 4));
+        check (at (1) > 5 && at (1) > at (2) && at (2) > at (3) && at (3) > at (4) && at (4) > at (5) && at (5) < 0.2f, "A quick stroke sets every point it passes",
+               juce::String (at (1), 2) + " " + juce::String (at (2), 2) + " " + juce::String (at (3), 2) + " " + juce::String (at (4), 2) + " " + juce::String (at (5), 2));
+        c.getUndoManager().undo();
+        check (flat() && ! c.getUndoManager().canUndo(), "One stroke is one undo step");
+        c.getUndoManager().redo();
+        curve->mouseDoubleClick (mouse (10, 10));
+        check (flat(), "A double-click makes it flat");
+        c.getUndoManager().undo();
+        check (at (1) > 5 && at (5) < 0.2f, "and undo brings it back");
+        c.getPresetManager().loadFactory (2);
+        check (flat(), "Factory presets have a flat curve");
+        window.reset();
     }
 
     std::puts ("Session state");

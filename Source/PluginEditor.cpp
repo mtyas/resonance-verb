@@ -244,6 +244,157 @@ Panel::Panel (juce::String t, ResonanceVerbProcessor& p,
     }
 }
 
+// ---------------------------------------------------------------- decay curve
+DecayCurve::DecayCurve (ResonanceVerbProcessor& p, juce::MidiKeyboardComponent& k) : proc (p), keyboard (k)
+{
+    for (int i = 0; i < (int) params.size(); ++i)
+        params[(size_t) i] = proc.apvts.getParameter (ResonanceVerbProcessor::decayPointId (i));
+    setTitle ("Decay by register");
+    setTooltip ("Draw how long the strings of each register ring: above the line longer, below it shorter than Decay says. Double-click to make it flat");
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    startTimerHz (20);
+}
+
+DecayCurve::~DecayCurve()
+{
+    release();
+}
+
+rv::ResonatorSettings DecayCurve::current() const
+{
+    rv::ResonatorSettings s;
+    for (size_t i = 0; i < params.size(); ++i)
+        s.decayCurve[i] = params[i]->convertFrom0to1 (params[i]->getValue());
+    return s;
+}
+
+float DecayCurve::xOf (int point) const
+{
+    return keyboard.getRectangleForKey ((int) rv::ResonatorSettings::decayPointNote (point)).getCentreX();
+}
+
+int DecayCurve::nearestPoint (float x) const
+{
+    int best = 0;
+    for (int i = 1; i < (int) params.size(); ++i)
+        if (std::abs (xOf (i) - x) < std::abs (xOf (best) - x)) best = i;
+    return best;
+}
+
+void DecayCurve::paint (juce::Graphics& g)
+{
+    const auto area = getLocalBounds().toFloat().reduced (0.5f, 2.0f);
+    g.setColour (colours::panel);
+    g.fillRoundedRectangle (area, 5.0f);
+    g.setColour (colours::panelEdge);
+    g.drawRoundedRectangle (area, 5.0f, 1.0f);
+    g.setColour (colours::track);
+    g.drawHorizontalLine ((int) area.getCentreY(), area.getX() + 4.0f, area.getRight() - 4.0f);
+
+    const auto s = current();
+    const auto yFor = [&] (float factor) { return area.getCentreY() - (area.getHeight() * 0.5f - 5.0f) * std::log10 (juce::jlimit (0.1f, 10.0f, factor)); };
+    juce::Path line;
+    for (float x = area.getX(); x <= area.getRight(); x += 2.0f)
+    {
+        // The note at this place; the points sit above their keys
+        int i = 0;
+        while (i < (int) params.size() - 2 && x > xOf (i + 1)) ++i;
+        const float note = rv::ResonatorSettings::decayPointNote (i) + 18.0f * (x - xOf (i)) / (xOf (i + 1) - xOf (i));
+        const float y = yFor (s.decayFactor (note));
+        if (line.isEmpty()) line.startNewSubPath (x, y); else line.lineTo (x, y);
+    }
+    auto fill = line;
+    fill.lineTo (area.getRight(), area.getCentreY());
+    fill.lineTo (area.getX(), area.getCentreY());
+    fill.closeSubPath();
+    g.setColour (colours::brass.withAlpha (0.18f));
+    g.fillPath (fill);
+    g.setColour (colours::brass);
+    g.strokePath (line, juce::PathStrokeType (1.6f));
+    for (int i = 0; i < (int) params.size(); ++i)
+    {
+        const bool lit = held[(size_t) i] || hover == i;
+        const auto dot = juce::Rectangle<float> (lit ? 9.0f : 6.0f, lit ? 9.0f : 6.0f).withCentre ({ xOf (i), yFor (s.decayCurve[(size_t) i]) });
+        g.setColour (lit ? colours::ivory : colours::brass);
+        g.fillEllipse (dot);
+    }
+
+    g.setFont (juce::FontOptions (11.0f));
+    g.setColour (colours::dimText);
+    const auto value = hover >= 0 ? params[(size_t) hover]->getName (32) + "  " + params[(size_t) hover]->getCurrentValueAsText() : juce::String ("Decay by register");
+    g.drawText (value, area.reduced (8.0f, 2.0f), juce::Justification::topRight);
+}
+
+void DecayCurve::setFrom (juce::Point<float> p)
+{
+    const float half = (float) getHeight() * 0.5f - 7.0f;
+    const auto set = [&] (int i, float y)
+    {
+        if (! std::exchange (held[(size_t) i], true)) params[(size_t) i]->beginChangeGesture();
+        const float factor = std::pow (10.0f, juce::jlimit (-1.0f, 1.0f, ((float) getHeight() * 0.5f - y) / half));
+        params[(size_t) i]->setValueNotifyingHost (params[(size_t) i]->convertTo0to1 (std::abs (factor - 1.0f) < 0.08f ? 1.0f : factor));
+    };
+    // A quick stroke passes points between two mouse positions
+    for (int i = 0; i < (int) params.size(); ++i)
+        if (const float x = xOf (i); (x > juce::jmin (last.x, p.x) && x < juce::jmax (last.x, p.x)))
+            set (i, juce::jmap (x, last.x, p.x, last.y, p.y));
+    hover = nearestPoint (p.x);
+    set (hover, p.y);
+    last = p;
+    repaint();
+}
+
+void DecayCurve::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu()) return;
+    proc.setJoinGestures (true);
+    last = e.position;
+    setFrom (e.position);
+}
+
+void DecayCurve::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! e.mods.isPopupMenu()) setFrom (e.position);
+}
+
+void DecayCurve::mouseUp (const juce::MouseEvent&) { release(); }
+
+void DecayCurve::release()
+{
+    for (size_t i = 0; i < params.size(); ++i)
+        if (std::exchange (held[i], false)) params[i]->endChangeGesture();
+    proc.setJoinGestures (false);
+}
+
+void DecayCurve::mouseDoubleClick (const juce::MouseEvent&)
+{
+    release();
+    proc.setJoinGestures (true);
+    for (auto* p : params)
+    {
+        p->beginChangeGesture();
+        p->setValueNotifyingHost (p->getDefaultValue());
+        p->endChangeGesture();
+    }
+    proc.setJoinGestures (false);
+    repaint();
+}
+
+void DecayCurve::mouseMove (const juce::MouseEvent& e)
+{
+    if (const int n = nearestPoint (e.position.x); n != hover) { hover = n; repaint(); }
+}
+
+void DecayCurve::mouseExit (const juce::MouseEvent&) { hover = -1; repaint(); }
+
+void DecayCurve::timerCallback()
+{
+    bool changed = false;
+    for (size_t i = 0; i < params.size(); ++i)
+        changed |= std::exchange (shown[i], params[i]->getValue()) != params[i]->getValue();
+    if (changed) repaint();
+}
+
 void Panel::addExtra (std::unique_ptr<juce::Component> component, const juce::String& text, int span)
 {
     auto c = std::make_unique<Control>();
@@ -396,7 +547,9 @@ ResonanceVerbEditor::ResonanceVerbEditor (ResonanceVerbProcessor& p)
         { "width", "Width" }, { "mix", "Dry/Wet" }, { "out", "Output" } }));
     for (auto& panel : panels) addAndMakeVisible (*panel);
 
-    setSize (1240, 790);
+    addAndMakeVisible (decayCurve);
+
+    setSize (1240, 830);
     timerCallback();
     startTimerHz (30);
 }
@@ -589,6 +742,8 @@ void ResonanceVerbEditor::resized()
     auto kb = area.removeFromTop (96).reduced (16, 4);
     keyboard.setBounds (kb);
     keyboard.setKeyWidth ((float) kb.getWidth() / 52.0f);   // 52 white keys, A0..C8
+
+    decayCurve.setBounds (area.removeFromTop (40).reduced (16, 0));
 
     area.reduce (12, 8);
     panelArea = area;

@@ -63,6 +63,19 @@ struct ResonatorSettings
     float prepared       = 0.0f;   // 0..1 rubber, bolts and screws between the strings
     float bow            = 0.0f;   // 0..1 E-bow: keeps open strings sounding at this level once something has started them
 
+    // How much longer or shorter each register rings: times decaySeconds, at these notes, in between by interpolation
+    static constexpr int kDecayPoints = 5;
+    static constexpr float decayPointNote (int i) noexcept { return 24.0f + 18.0f * (float) i; }   // C1, F#2, C4, F#5, C7
+    std::array<float, kDecayPoints> decayCurve { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+
+    float decayFactor (float note) const noexcept
+    {
+        const float at = std::clamp ((note - decayPointNote (0)) / 18.0f, 0.0f, (float) (kDecayPoints - 1));
+        const int i = std::min ((int) at, kDecayPoints - 2);
+        const float a = std::max (0.01f, decayCurve[(size_t) i]), b = std::max (0.01f, decayCurve[(size_t) i + 1]);
+        return a == b ? a : a * std::pow (b / a, at - (float) i);
+    }
+
     bool operator== (const ResonatorSettings& o) const noexcept
     {
         return decaySeconds == o.decaySeconds && releaseSeconds == o.releaseSeconds
@@ -70,7 +83,8 @@ struct ResonatorSettings
             && unisonDetune == o.unisonDetune && brightness == o.brightness
             && velocitySens == o.velocitySens && spread == o.spread && maxUnison == o.maxUnison
             && doubleDecay == o.doubleDecay && halo == o.halo
-            && stringSet == o.stringSet && prepared == o.prepared && bow == o.bow;
+            && stringSet == o.stringSet && prepared == o.prepared && bow == o.bow
+            && decayCurve == o.decayCurve;
     }
     bool operator!= (const ResonatorSettings& o) const noexcept { return ! (*this == o); }
 };
@@ -362,7 +376,7 @@ private:
         const float f0 = (float) tuning.frequency (note);
         const float B  = inharmonicityB (note) * s.inharmonicity * set.inharmonicity;
 
-        const float t60      = std::clamp (s.decaySeconds * set.decay * std::exp2 (-(float) (note - 60) / set.halving), 0.05f, 60.0f);
+        const float t60      = std::clamp (s.decaySeconds * s.decayFactor ((float) note) * set.decay * std::exp2 (-(float) (note - 60) / set.halving), 0.05f, 60.0f);
         const float sigma0   = 6.9078f / t60;                                // ln(1000)/T60
         const float sigmaRel = 6.9078f / std::max (0.01f, s.releaseSeconds);
         const float tilt     = 1.6f * (1.0f - s.brightness) + set.tilt;

@@ -83,6 +83,7 @@ clear pitch, such as drums, the last strings stay open.
 | Control | Range (default) | What it does |
 |---|---|---|
 | Decay | 0.5–30 s (8) | Ring time (T60) of an open string around middle C; lower strings ring longer |
+| Decay by register (the strip under the keyboard) | 0.1–10× (1) | Draw how long each part of the keyboard rings, compared with Decay: a long bass under a dry treble, or the reverse. The five points sit under C1, F♯2, C4, F♯5 and C7 and can be automated. Double-click to make it flat |
 | Damper | 0.03–2 s (0.2) | How quickly a string dies when its damper falls |
 | HF Damp | 0–100 % (35) | How much faster the upper partials decay |
 | Bright | 0–100 % (50) | Balance of upper vs. lower partials |

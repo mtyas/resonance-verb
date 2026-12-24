@@ -42,6 +42,37 @@ private:
     ResonanceVerbProcessor& proc;
 };
 
+/** Under the keyboard, and as wide: draw how long the strings of each register ring */
+class DecayCurve final : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
+{
+public:
+    DecayCurve (ResonanceVerbProcessor&, juce::MidiKeyboardComponent&);
+    ~DecayCurve() override;
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+
+private:
+    void timerCallback() override;
+    float xOf (int point) const;
+    int nearestPoint (float x) const;
+    void setFrom (juce::Point<float>);
+    void release();
+    rv::ResonatorSettings current() const;
+
+    ResonanceVerbProcessor& proc;
+    juce::MidiKeyboardComponent& keyboard;
+    std::array<juce::RangedAudioParameter*, rv::ResonatorSettings::kDecayPoints> params {};
+    std::array<bool, rv::ResonatorSettings::kDecayPoints> held {};
+    std::array<float, rv::ResonatorSettings::kDecayPoints> shown {};
+    juce::Point<float> last;
+    int hover = -1;
+};
+
 /** Sits over a control in MIDI Learn mode: click to learn, right-click to clear. */
 class LearnOverlay final : public juce::Component
 {
@@ -125,6 +156,7 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> freezeAtt;
     std::unique_ptr<rvui::LearnOverlay> freezeOverlay;
     rvui::StringKeyboard keyboard;
+    rvui::DecayCurve decayCurve { proc, keyboard };
     std::vector<std::unique_ptr<rvui::Panel>> panels;
     std::unique_ptr<rvui::PresetBrowser> browser;
 
