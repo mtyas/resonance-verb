@@ -354,7 +354,7 @@ ResonanceVerbEditor::ResonanceVerbEditor (ResonanceVerbProcessor& p)
     freezeAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "freeze", freezeButton);
     freezeOverlay = std::make_unique<rvui::LearnOverlay> (proc, proc.apvts.getParameter ("freeze")->getParameterIndex(), "Freeze");
 
-    for (auto* c : std::initializer_list<juce::Component*> { &undoButton, &redoButton, &prevButton, &nextButton, &presetButton,
+    for (auto* c : std::initializer_list<juce::Component*> { &undoButton, &redoButton, &abButton, &prevButton, &nextButton, &presetButton,
                                                              &saveButton, &midiButton, &freezeButton, &keyboard })
         addAndMakeVisible (c);
     addChildComponent (*freezeOverlay);
@@ -576,7 +576,9 @@ void ResonanceVerbEditor::resized()
     presetButton.setBounds (header.removeFromRight (250));
     header.removeFromRight (4);
     prevButton.setBounds (header.removeFromRight (28));
-    header.removeFromRight (14);
+    header.removeFromRight (12);
+    abButton.setBounds (header.removeFromRight (42));
+    header.removeFromRight (4);
     redoButton.setBounds (header.removeFromRight (54));
     header.removeFromRight (4);
     undoButton.setBounds (header.removeFromRight (54));

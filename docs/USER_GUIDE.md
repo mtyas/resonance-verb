@@ -158,6 +158,8 @@ Factory presets are also offered to your host as programs.
 menu change and preset load is one step; the history keeps the last 200. Host automation and MIDI-controller
 movements are deliberately *not* recorded, so playing doesn't flood the history.
 
+**A B** keeps two versions of the sound to compare: click to switch, right-click to copy the one you hear to the other. B starts as a copy of A. MIDI assignments stay as they are, Undo starts afresh after a switch, and only the version you hear is saved with the project.
+
 ## MIDI learn
 
 1. Click **MIDI** › **MIDI Learn mode**. Every control gets an overlay.

@@ -6,6 +6,7 @@
 #include "dsp/ResonanceVerbCore.h"
 #include "PresetManager.h"
 #include "NoteTuning.h"
+#include "ABCompare.h"
 
 class ResonanceVerbProcessor final : public juce::AudioProcessor,
                                      private juce::AudioProcessorParameter::Listener,
@@ -49,6 +50,7 @@ public:
     // ---- undo / redo (message thread). Records UI/host-UI gestures and preset loads;
     //      automation and MIDI-CC movements are deliberately not recorded.
     juce::UndoManager& getUndoManager() noexcept { return undoManager; }
+    ABCompare& getABCompare() noexcept { return abCompare; }
     std::vector<float> captureValues() const;
     void applyValuesWithUndo (const juce::String& actionName, const std::vector<float>& values);
 
@@ -104,6 +106,7 @@ private:
 
     // undo
     juce::UndoManager undoManager { 0, 200 };   // keep the last 200 transactions
+    ABCompare abCompare { *this, { "MIDIMAP" } };
     std::vector<float> gestureStartValues;
     bool recordingSuppressed = false;
 

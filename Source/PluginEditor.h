@@ -118,6 +118,7 @@ private:
     juce::TooltipWindow tooltips { this, 600 };
 
     juce::TextButton undoButton { "Undo" }, redoButton { "Redo" };
+    ABButton abButton { proc.getABCompare() };
     juce::TextButton prevButton { "<" }, nextButton { ">" }, presetButton, saveButton { "Save" };
     juce::TextButton midiButton { "MIDI" };
     juce::TextButton freezeButton { "FREEZE" };

@@ -653,6 +653,7 @@ void ResonanceVerbProcessor::setStateInformation (const void* data, int size)
         pendingPresetKey = presetKey;
         if (presetKey.isNotEmpty()) savedPresetKey = presetKey;
     }
+    abCompare.projectLoaded();
     if (juce::MessageManager::existsAndIsCurrentThread()) handleAsyncUpdate();
     else triggerAsyncUpdate();
 }

@@ -3,6 +3,7 @@
 // session state. Uses a temporary preset folder and settings file; never touches the
 // user's real presets, settings or Trash.
 #include "PluginProcessor.h"
+#include "ABCompareTest.h"
 
 namespace
 {
@@ -288,6 +289,8 @@ int main()
         legacy.setStateInformation (v1.getData(), (int) v1.getSize());
         check (std::abs (real (legacy, "decay") - 5.0f) < 0.01f, "Version-1 session state still loads");
     }
+
+    check (testABCompare<ResonanceVerbProcessor>() == 0, "A and B are two separate versions of the sound");
 
     proc.reset();
     dir.deleteRecursively();   // our own temp folder
