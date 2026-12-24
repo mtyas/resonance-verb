@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **New window**: resizable, with pictures you can drag for the blur, the tone and the compressor, level meters, help for
+  every control, fine turning with Shift, a right-click menu on every knob, and controls dimmed while they do nothing.
 - **Follow**: recognises the chord (or the notes) in the input or the sidechain and opens the matching strings
   between Low and High. Follow Time sets how long a change must last.
 - Scala scales (`.scl`), keyboard maps (`.kbm`), built-in scales and MTS-ESP, saved with the session.

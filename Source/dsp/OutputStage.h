@@ -8,8 +8,10 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
+#include <utility>
 
 namespace rv
 {
@@ -85,6 +87,7 @@ public:
 
             // --- compressor (gain computer in dB, soft knee) ---
             const float peak  = std::max (std::abs (l), std::abs (r));
+            wetPeaks[2] = std::max (wetPeaks[2], peak);
             const float lvlDb = 20.0f * std::log10 (peak + 1e-12f);
             const float over  = lvlDb - thrDb;
             float grDb = 0.0f;
@@ -107,6 +110,8 @@ public:
             const float m = 0.5f * (l + r), s = 0.5f * (l - r) * width;
             l = softClip (m + s);
             r = softClip (m - s);
+            wetPeaks[0] = std::max (wetPeaks[0], std::abs (l));
+            wetPeaks[1] = std::max (wetPeaks[1], std::abs (r));
 
             // --- mix / output ---
             mix     += (mixTarget - mix) * smoothCoef;
@@ -125,6 +130,9 @@ public:
         gainReductionDb.store (envDb, std::memory_order_relaxed);
         duckReductionDb.store (duckGainDb, std::memory_order_relaxed);
     }
+
+    /** Audio thread: the highest left and right after the width, and before the compressor, since the last call */
+    std::array<float, 3> takeWetPeaks() noexcept { return std::exchange (wetPeaks, {}); }
 
     float getDuckReductionDb() const noexcept { return duckReductionDb.load (std::memory_order_relaxed); }
 
@@ -169,6 +177,7 @@ private:
     float widthTarget = 1.0f, width = 1.0f;
     float mixTarget = 0.5f, mix = 0.5f;
     float outDbTarget = 0.0f, outGainTarget = 1.0f, outGain = 1.0f;
+    std::array<float, 3> wetPeaks {};
     std::atomic<float> gainReductionDb { 0.0f }, duckReductionDb { 0.0f };
 
     static constexpr float kHpK = 1.41421356f;   // Butterworth

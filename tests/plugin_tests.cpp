@@ -4,6 +4,7 @@
 // user's real presets, settings or Trash.
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "Graphs.h"
 #include "ABCompareTest.h"
 
 namespace
@@ -25,6 +26,18 @@ float real (ResonanceVerbProcessor& p, const juce::String& id)
 {
     auto* r = param (p, id);
     return r->convertFrom0to1 (r->getValue());
+}
+
+/** Finds a part of the window, however deep it lies */
+template <typename Type>
+Type* findIn (juce::Component& parent)
+{
+    for (auto* c : parent.getChildren())
+    {
+        if (auto* found = dynamic_cast<Type*> (c)) return found;
+        if (auto* found = findIn<Type> (*c)) return found;
+    }
+    return nullptr;
 }
 
 void gestureSet (ResonanceVerbProcessor& p, const juce::String& id, float realValue)
@@ -248,9 +261,7 @@ int main()
         isolate (c, dir);
         juce::MidiKeyboardState keys;
         std::unique_ptr<juce::AudioProcessorEditor> window (c.createEditor());
-        rvui::DecayCurve* curve = nullptr;
-        for (auto* child : window->getChildren())
-            if (auto* d = dynamic_cast<rvui::DecayCurve*> (child)) curve = d;
+        auto* curve = findIn<rvui::DecayCurve> (*window);
         check (curve != nullptr && curve->getHeight() >= 36, "It is in the window");
         const auto at = [&] (int i) { return real (c, ("decay" + juce::String (i)).toRawUTF8()); };
         const auto flat = [&] { bool f = true; for (int i = 1; i <= 5; ++i) f &= std::abs (at (i) - 1.0f) < 1e-4f; return f; };
@@ -465,6 +476,55 @@ int main()
         if (auto xml = p.apvts.copyState().createXml()) juce::AudioProcessor::copyXmlToBinary (*xml, v1);
         legacy.setStateInformation (v1.getData(), (int) v1.getSize());
         check (std::abs (real (legacy, "decay") - 5.0f) < 0.01f, "Version-1 session state still loads");
+    }
+
+    {
+        // Every value's own text, typed back in, gives that value
+        const auto plugin = std::make_unique<ResonanceVerbProcessor>();     // too big for the stack
+        auto& a = *plugin;
+        int wrong = 0;
+        for (auto* prm : a.getParameters())
+            for (float at : { 0.0f, 0.21f, 0.5f, 0.77f, 1.0f })
+            {
+                const auto text = prm->getText (at, 64);
+                if (prm->getText (prm->getValueForText (text), 64) != text || text.startsWith ("-0.0")) { ++wrong; std::printf ("  %s misreads %s\n", prm->getName (40).toRawUTF8(), text.toRawUTF8()); }
+            }
+        check (wrong == 0, "Typed values are read correctly");
+        auto* cut = a.apvts.getParameter ("inLP");
+        check (std::abs (cut->convertFrom0to1 (cut->getValueForText ("1.2 kHz")) - 1200.0f) < 1.0f, "1.2 kHz can be typed");
+    }
+    {
+        // The window's size belongs to the session, and every size works
+        const auto first = std::make_unique<ResonanceVerbProcessor>(), second = std::make_unique<ResonanceVerbProcessor>();
+        auto &a = *first, &b = *second;
+        {
+            std::unique_ptr<juce::AudioProcessorEditor> editor (a.createEditor());
+            check (editor->getWidth() == 1240 && editor->getHeight() == 850, "The window opens at its normal size");
+            editor->setSize (930, 637);
+        }
+        juce::MemoryBlock state;
+        a.getStateInformation (state);
+        b.setStateInformation (state.getData(), (int) state.getSize());
+        std::unique_ptr<juce::AudioProcessorEditor> editor (b.createEditor());
+        check (editor->getWidth() == 930, "The window's size is saved with the session", juce::String (editor->getWidth()));
+
+        // One drag of a graph's point moves its settings and is one undo step
+        auto* blur = findIn<rvui::BlurGraph> (*editor);
+        check (blur != nullptr, "The blur graph is in the window");
+        const auto source = juce::Desktop::getInstance().getMainMouseSource();
+        const auto now = juce::Time::getCurrentTime();
+        const auto event = [&] (juce::Point<float> at, juce::Point<float> from)
+        {
+            return juce::MouseEvent (source, at, juce::ModifierKeys::leftButtonModifier, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, blur, blur, now, from, now, 1, true);
+        };
+        const float amount = real (b, "blur"), tail = real (b, "blurTail");
+        const juce::Point<float> start (6.0f + ((float) blur->getWidth() - 12.0f) * std::sqrt (tail / 10.0f), (float) blur->getHeight() - 8.0f - ((float) blur->getHeight() - 16.0f) * amount), end = start + juce::Point<float> (40.0f, -20.0f);
+        blur->mouseDown (event (start, start));
+        blur->mouseDrag (event (end, start));
+        blur->mouseUp (event (end, start));
+        check (real (b, "blur") > amount + 0.1f && real (b, "blurTail") > tail + 0.5f, "Dragging the blur graph changes Amount and Tail");
+        b.getUndoManager().undo();
+        check (std::abs (real (b, "blur") - amount) < 0.001f && std::abs (real (b, "blurTail") - tail) < 0.01f, "One undo takes the drag back");
     }
 
     check (testABCompare<ResonanceVerbProcessor>() == 0, "A and B are two separate versions of the sound");

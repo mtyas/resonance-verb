@@ -77,6 +77,11 @@ public:
     int   getActiveVoices() const noexcept      { return activeVoices.load (std::memory_order_relaxed); }
     float getGainReductionDb() const noexcept   { return core.getGainReductionDb(); }
     float getDuckReductionDb() const noexcept   { return core.getDuckReductionDb(); }
+    /** The highest since the last call: input, reverb alone and output, left and right (0-5) */
+    float takePeak (int i) noexcept { return peaks[(size_t) i].exchange (0.0f, std::memory_order_relaxed); }
+    /** The same, for the level that the compressor sees */
+    float takeWetLevelDb() noexcept { return juce::Decibels::gainToDecibels (wetLevel.exchange (0.0f, std::memory_order_relaxed), -100.0f); }
+    std::atomic<int> editorWidth { 1240 };   // saved with the session
     float getStringEnergy (int note) const noexcept
     {
         return note >= 0 && note < 128 ? stringEnergy[(size_t) note].load (std::memory_order_relaxed) : 0.0f;
@@ -108,13 +113,16 @@ private:
     rv::CoreParams params;
     std::atomic<int> activeVoices { 0 }, followedChord { -1 }, laneStep { -1 };
     double songBeats = 0.0, beatsPerSample = 0.0, barBeats = 4.0;   // of this block; no movement while the song is stopped
+    static void raise (std::atomic<float>& a, float v) noexcept { if (v > a.load (std::memory_order_relaxed)) a.store (v, std::memory_order_relaxed); }
+    std::array<std::atomic<float>, 6> peaks {};
+    std::atomic<float> wetLevel { 0.0f };
     std::array<std::atomic<float>, 128> stringEnergy {};
     std::array<std::atomic<bool>, 128> stringOpen {};
     juce::AudioBuffer<float> sidechainCopy;   // sidechain channels may alias main outputs
 
     // undo
     juce::UndoManager undoManager { 0, 200 };   // keep the last 200 transactions
-    ABCompare abCompare { *this, { "MIDIMAP" } };
+    ABCompare abCompare { *this, { "MIDIMAP", "WINDOW" } };
     std::vector<float> gestureStartValues;
     bool recordingSuppressed = false;
 

@@ -152,7 +152,14 @@ instrument). The main output does not change.
 | Dry/Wet | 0–100 % (50) | Mix |
 | Output | −24…+12 dB (0) | Final level |
 
-Double-click any knob to reset it to its default.
+### Knobs and pictures
+
+- **Knobs:** drag; hold **Shift** for fine steps; double-click to reset; click the value to type one (`50%`, `1.2 kHz`); right-click for a menu with MIDI Learn. Rest the mouse on a control to read what it does. A dimmed control does nothing with the other settings as they are, such as *Scale* outside Scale mode.
+- **Blur** draws what becomes of one short click. Drag the point: sideways for *Tail*, up and down for *Amount*.
+- **Space & Tone** draws what reaches the strings (blue: *High-Pass*, *Low-Pass*) and the tone of the reverb (brass: *Low Cut*, *Tilt*). Drag the points.
+- **Dynamics** draws the compressor's curve with the reverb moving along it; drag *Threshold* and *Ratio*. Beside it you see how far the compressor (brass) and *Duck* (blue) turned the reverb down over the last seconds.
+- **Output** shows the level of the input, of the reverb alone and of the output.
+- Drag the window's corner to resize it. The size is saved with the session.
 
 ## Presets
 

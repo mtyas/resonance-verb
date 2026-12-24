@@ -3,22 +3,10 @@
 
 #include "PluginProcessor.h"
 #include "TuningButton.h"
+#include "Theme.h"
 
 namespace rvui
 {
-namespace colours
-{
-    const juce::Colour background { 0xff15120f };
-    const juce::Colour panel      { 0xff201b16 };
-    const juce::Colour panelEdge  { 0xff3a3128 };
-    const juce::Colour brass      { 0xffc8a15a };
-    const juce::Colour ivory      { 0xffefe6d4 };
-    const juce::Colour dimText    { 0xff9c8f7a };
-    const juce::Colour track      { 0xff3b342c };
-    const juce::Colour ice        { 0xff8fd3f0 };
-    const juce::Colour glow       { 0xffffb347 };
-}
-
 class LookAndFeel final : public juce::LookAndFeel_V4
 {
 public:
@@ -32,6 +20,8 @@ class StringKeyboard final : public juce::MidiKeyboardComponent
 {
 public:
     StringKeyboard (ResonanceVerbProcessor&);
+    /** Redraws only when a string opens, closes or glows differently */
+    void refresh();
     void drawWhiteNote (int note, juce::Graphics&, juce::Rectangle<float> area, bool isDown, bool isOver,
                         juce::Colour lineColour, juce::Colour textColour) override;
     void drawBlackNote (int note, juce::Graphics&, juce::Rectangle<float> area, bool isDown, bool isOver,
@@ -40,6 +30,7 @@ public:
 private:
     float glowFor (int note) const;
     ResonanceVerbProcessor& proc;
+    std::array<int, 128> drawn {};
 };
 
 /** Under the keyboard, and as wide: draw how long the strings of each register ring */
@@ -92,7 +83,7 @@ private:
     std::array<juce::TextButton, ChordLane::kSteps> steps;
     juce::AudioProcessorValueTreeState::ButtonAttachment onAtt;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> lengthAtt, countAtt;
-    int playing = -1;
+    int playing = -1, shownCount = 0;
 };
 
 /** Sits over a control in MIDI Learn mode: click to learn, right-click to clear. */
@@ -110,6 +101,20 @@ private:
     juce::String name;
 };
 
+/** Shift turns it finely, a right-click opens a menu, a click on the value lets you type */
+class Knob final : public juce::Slider
+{
+public:
+    Knob (ResonanceVerbProcessor&, juce::RangedAudioParameter&);
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+
+private:
+    ResonanceVerbProcessor& proc;
+    juce::RangedAudioParameter& param;
+};
+
 /** A titled group of controls generated from parameter IDs. */
 class Panel final : public juce::Component
 {
@@ -122,6 +127,10 @@ public:
     void setLearnMode (bool);
     /** Adds a component that is not a parameter after the last control */
     void addExtra (std::unique_ptr<juce::Component>, const juce::String& label, int span);
+    /** A picture above the controls, which then share one row */
+    void setGraph (std::unique_ptr<juce::Component>);
+    /** Dims the controls that do nothing with the other settings as they are */
+    void updateRelevance();
 
 private:
     struct Control
@@ -132,12 +141,14 @@ private:
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> sliderAtt;
         std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> comboAtt;
         std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> buttonAtt;
+        juce::String id;
         int span = 1;
         int parameterIndex = -1;
     };
     ResonanceVerbProcessor& proc;
     juce::String title;
     bool learnMode = false;
+    std::unique_ptr<juce::Component> graph;
     std::vector<std::unique_ptr<Control>> controls;
 };
 
@@ -150,8 +161,7 @@ public:
     explicit ResonanceVerbEditor (ResonanceVerbProcessor&);
     ~ResonanceVerbEditor() override;
 
-    void paint (juce::Graphics&) override;
-    void paintOverChildren (juce::Graphics&) override;
+    void paint (juce::Graphics& g) override { g.fillAll (rvui::colours::background); }
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
 
@@ -161,13 +171,26 @@ public:
 
 private:
     void timerCallback() override;
-    void drawMeter (juce::Graphics&, juce::Rectangle<int>, const juce::String& name, float reductionDb, juce::Colour);
+    void paintCanvas (juce::Graphics&);
+    void paintOverCanvas (juce::Graphics&);
+    void layoutCanvas();
     void showMidiMenu();
     void quickSave();
     void updateUndoButtons();
 
+    /** Everything is laid out on this, at one size, and it is scaled to the window */
+    struct Canvas final : juce::Component
+    {
+        explicit Canvas (ResonanceVerbEditor& e) : editor (e) {}
+        void paint (juce::Graphics& g) override { editor.paintCanvas (g); }
+        void paintOverChildren (juce::Graphics& g) override { editor.paintOverCanvas (g); }
+        ResonanceVerbEditor& editor;
+    };
+    static constexpr int kWidth = 1240, kHeight = 850;
+
     ResonanceVerbProcessor& proc;
     rvui::LookAndFeel lnf;
+    Canvas canvas { *this };
     juce::TooltipWindow tooltips { this, 600 };
 
     juce::TextButton undoButton { "Undo" }, redoButton { "Redo" };
@@ -183,9 +206,9 @@ private:
     std::vector<std::unique_ptr<rvui::Panel>> panels;
     std::unique_ptr<rvui::PresetBrowser> browser;
 
-    juce::Rectangle<int> meterArea, panelArea;
+    juce::Rectangle<int> stringsArea, panelArea;
     bool learnMode = false;
-    int lastMapVersion = -1, lastLearnTarget = -2;
+    int lastRinging = -1, lastMapVersion = -1, lastLearnTarget = -2;
     juce::String lastPresetText, lastChordText;
     TuningButton* tuningButton = nullptr;   // owned by the Tuning panel
 
