@@ -427,6 +427,14 @@ int main()
                restored.getPresetManager().getCurrent().name);
         check (! restored.getUndoManager().canUndo(), "Restored session starts with a clean undo history");
 
+        for (auto* q : restored.getParameters())
+            if (dynamic_cast<juce::AudioParameterBool*> (q) != nullptr) q->setValueNotifyingHost (q->getValue() > 0.5f ? 0.647f : 0.353f);
+        restored.setStateInformation (state.getData(), (int) state.getSize());
+        same = true;
+        for (int i = 0; i < p.getParameters().size(); ++i)
+            same &= std::abs (p.getParameters()[i]->getValue() - restored.getParameters()[i]->getValue()) < 1e-6f;
+        check (same, "Switches that a host left halfway are restored too");
+
         // CLAP hosts set values during processing without notifying parameter listeners;
         // the saved state must still contain them, and re-saving must be byte-identical.
         {

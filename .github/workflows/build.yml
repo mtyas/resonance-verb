@@ -70,13 +70,13 @@ jobs:
         run: |
           VST3="build/ResonanceVerb_artefacts/Release/VST3/Resonance Verb.vst3"
           case "$RUNNER_OS" in
-            macOS)   curl -sL -o pv.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip
-                     unzip -q pv.zip && PV=pluginval.app/Contents/MacOS/pluginval ;;
-            Windows) curl -sL -o pv.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip
-                     unzip -q pv.zip && PV=./pluginval.exe ;;
-            Linux)   curl -sL -o pv.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Linux.zip
-                     unzip -q pv.zip && PV="xvfb-run -a ./pluginval" ;;
+            macOS)   PV=pluginval.app/Contents/MacOS/pluginval ;;
+            Windows) PV=./pluginval.exe ;;
+            Linux)   PV="xvfb-run -a ./pluginval" ;;
           esac
+          .github/scripts/run.sh curl -fsSL --retry 5 --retry-all-errors -o pv.zip "https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_$RUNNER_OS.zip"
+          .github/scripts/run.sh cmake -E tar xf pv.zip
+          chmod +x "${PV##* }"
           .github/scripts/run.sh $PV --strictness-level 10 --validate-in-process --skip-gui-tests --timeout-ms 600000 --validate "$VST3"
 
       - name: CLAP state round-trip (own host)

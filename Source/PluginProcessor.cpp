@@ -714,6 +714,12 @@ void ResonanceVerbProcessor::setStateInformation (const void* data, int size)
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p); r != nullptr && ! state.getChildWithProperty ("id", r->getParameterID()).isValid())
                 state.appendChild (juce::ValueTree ("PARAM", { { "id", r->getParameterID() }, { "value", r->convertFrom0to1 (r->getDefaultValue()) } }), nullptr);
         apvts.replaceState (state);
+
+        // A host may have set a switch to 0.35. That already counts as off, so the line above leaves it there,
+        // but the host expects to read back the 0 it saved
+        for (auto* p : parameterList)
+            if (auto* b = dynamic_cast<juce::AudioParameterBool*> (p); b != nullptr && ! juce::exactlyEqual (p->getValue(), b->get() ? 1.0f : 0.0f))
+                b->setValueNotifyingHost (b->get() ? 1.0f : 0.0f);
     }
 
     if (auto* m = xml->getChildByName ("MIDIMAP"))
