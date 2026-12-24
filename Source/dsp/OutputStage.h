@@ -67,8 +67,10 @@ public:
         duckRel = std::exp (-1.0f / (std::max (10.0f, releaseMsIn) * 0.001f * sr));
     }
 
-    /** wet: resonator output. io: dry in / final out (right may be nullptr for mono). */
-    void process (const float* wetL, const float* wetR, float* ioL, float* ioR, int n) noexcept
+    /** wet: resonator output. io: dry in / final out (right may be nullptr for mono).
+        wetOutL/R, if given, get the finished wet signal alone, whatever the mix. */
+    void process (const float* wetL, const float* wetR, float* ioL, float* ioR, int n,
+                  float* wetOutL = nullptr, float* wetOutR = nullptr) noexcept
     {
         const float slope = 1.0f / ratio - 1.0f;
         const bool useLowCut = lowCutHz > 20.5f;
@@ -109,6 +111,7 @@ public:
             // --- mix / output ---
             mix     += (mixTarget - mix) * smoothCoef;
             outGain += (outGainTarget - outGain) * smoothCoef;
+            if (wetOutL != nullptr) { wetOutL[i] = l * outGain; wetOutR[i] = r * outGain; }
             if (ioR != nullptr)
             {
                 ioL[i] = (ioL[i] * (1.0f - mix) + l * mix) * outGain;

@@ -5,6 +5,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "dsp/ResonanceVerbCore.h"
 #include "PresetManager.h"
+#include "ChordLane.h"
 #include "NoteTuning.h"
 #include "ABCompare.h"
 
@@ -82,6 +83,8 @@ public:
     }
     /** The chord that Follow has found, e.g. "Cmaj7", or an empty string */
     juce::String getFollowedChordName() const;
+    /** The step of the chord lane that is playing, or -1 */
+    int getLaneStep() const noexcept { return laneStep.load (std::memory_order_relaxed); }
     NoteTuning noteTuning;   // Scala scales and MTS-ESP; saved with the session
     bool isStringOpen (int note) const noexcept
     {
@@ -93,6 +96,7 @@ private:
     friend struct StateChangeAction;
 
     void pullParameters();
+    int updateLane (int position, int end);
     void handleMidi (const juce::MidiMessage&);
     void applyValues (const std::vector<float>&);   // no undo recording
 
@@ -102,7 +106,8 @@ private:
 
     rv::ResonanceVerbCore core;
     rv::CoreParams params;
-    std::atomic<int> activeVoices { 0 }, followedChord { -1 };
+    std::atomic<int> activeVoices { 0 }, followedChord { -1 }, laneStep { -1 };
+    double songBeats = 0.0, beatsPerSample = 0.0, barBeats = 4.0;   // of this block; no movement while the song is stopped
     std::array<std::atomic<float>, 128> stringEnergy {};
     std::array<std::atomic<bool>, 128> stringOpen {};
     juce::AudioBuffer<float> sidechainCopy;   // sidechain channels may alias main outputs
@@ -144,6 +149,8 @@ private:
             *preDelay, *lowCut, *tilt, *duck, *duckRel,
             *thr, *ratio, *atk, *rel, *makeup, *width, *mix, *out, *follow, *followTime, *strSet, *prepared, *bow;
         std::array<std::atomic<float>*, rv::ResonatorSettings::kDecayPoints> decayPoints;
+        std::atomic<float> *laneOn, *laneLength, *laneCount;
+        std::array<std::atomic<float>*, ChordLane::kSteps> laneSteps;
     } raw {};
 
     JUCE_DECLARE_WEAK_REFERENCEABLE (ResonanceVerbProcessor)

@@ -35,6 +35,7 @@ soundboard, and strings that pass energy to one another through the bridge.
   scale (22 scales and chords), no MIDI needed.
 - **Follow**: the plugin listens to the input or the sidechain, recognises the chord or the notes, and opens the
   matching strings. No MIDI, no key to choose.
+- **Chord lane**: up to eight chords that open their strings in time with the song.
 - Velocity, pitch bend, continuous **half-pedal** (CC64 or an automatable Pedal control) and **Freeze**.
 - A **sidechain** input can play the strings while the main input passes through dry.
 - Tuning: A4 reference, Equal / Just / Pythagorean / ¼-comma Meantone / Werckmeister III, and octave stretch; or
@@ -44,6 +45,7 @@ soundboard, and strings that pass energy to one another through the bridge.
 - Input high/low-pass and drive; **Blur** (modulated allpass diffusion and a short diffuse tail).
 - Wet low cut and tilt, a compressor with makeup gain, **ducking** under the dry signal, pre-delay, and stereo
   width with the bass on the left and the treble on the right, like a real keyboard.
+- A second output, **Reverb Only**, for the reverb on its own mixer channel.
 - Zero latency throughout.
 
 **Workflow**

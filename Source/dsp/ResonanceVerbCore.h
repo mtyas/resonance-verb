@@ -158,6 +158,15 @@ public:
     }
     void setSustain (bool on) noexcept { setPedalMidi (on ? 1.0f : 0.0f); }
 
+    /** Pitch classes that the chord lane opens between Low and High, on top of everything else */
+    void setLane (uint16_t mask) noexcept
+    {
+        if (mask == lane) return;
+        lane = mask;
+        rebuildFollowed();
+        for (int n = 0; n < 128; ++n) refresh (n);
+    }
+
     void allNotesOff() noexcept
     {
         midiDown.fill (0); latched.fill (0); keysDown = 0;
@@ -176,7 +185,8 @@ public:
     /** In-place on the main bus (right may be nullptr for mono). The sidechain is read-only
         and optional (scLeft == nullptr means not connected). */
     void process (float* left, float* right, int numSamples,
-                  const float* scLeft = nullptr, const float* scRight = nullptr) noexcept
+                  const float* scLeft = nullptr, const float* scRight = nullptr,
+                  float* wetOutLeft = nullptr, float* wetOutRight = nullptr) noexcept
     {
         for (int o = 0; o < numSamples; o += kChunk)
         {
@@ -196,7 +206,8 @@ public:
             bank.process (mono, wetL, wetR, m);
             body.process (mono, wetL, wetR, m);
             diffuser.process (wetL, wetR, m);
-            output.process (wetL, wetR, l, r, m);
+            output.process (wetL, wetR, l, r, m, wetOutLeft != nullptr ? wetOutLeft + o : nullptr,
+                            wetOutRight != nullptr ? wetOutRight + o : nullptr);
         }
     }
 
@@ -253,10 +264,10 @@ private:
     {
         followOn.fill (0);
         const int lo = std::clamp (std::min (scaleLow, scaleHigh), 0, 127), hi = std::clamp (std::max (scaleLow, scaleHigh), 0, 127);
-        // Scale mode and Follow share the string budget
+        // Scale mode, Follow and the chord lane share the string budget
         int count = (int) std::count (scaleOn.begin(), scaleOn.end(), (uint8_t) 1);
         for (int n = lo; n <= hi && count < kMaxScaleStrings; ++n)
-            if (follower.getMask() & (1 << (n % 12)))
+            if ((follower.getMask() | lane) & (1 << (n % 12)))
             {
                 followOn[(size_t) n] = 1;
                 if (! scaleOn[(size_t) n]) ++count;
@@ -292,6 +303,7 @@ private:
     StringsMode mode = StringsMode::Midi;
     int scaleRoot = 0, scaleType = 1, scaleLow = 36, scaleHigh = 84;
     int follow = 0;
+    uint16_t lane = 0;
     bool followsSidechain = false;
     bool holdersDirty = true;
     float pedalParam = 0.0f, pedalMidi = 0.0f;

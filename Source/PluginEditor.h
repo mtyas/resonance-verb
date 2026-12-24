@@ -73,6 +73,28 @@ private:
     int hover = -1;
 };
 
+/** A row of chords that the strings follow in time with the song */
+class ChordLaneStrip final : public juce::Component, private juce::Timer
+{
+public:
+    explicit ChordLaneStrip (ResonanceVerbProcessor&);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void showMenu (int step);
+    void setStep (int step, int choice);
+
+private:
+    void timerCallback() override;
+
+    ResonanceVerbProcessor& proc;
+    juce::TextButton onButton { "Chords" };
+    juce::ComboBox lengthBox, countBox;
+    std::array<juce::TextButton, ChordLane::kSteps> steps;
+    juce::AudioProcessorValueTreeState::ButtonAttachment onAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> lengthAtt, countAtt;
+    int playing = -1;
+};
+
 /** Sits over a control in MIDI Learn mode: click to learn, right-click to clear. */
 class LearnOverlay final : public juce::Component
 {
@@ -157,6 +179,7 @@ private:
     std::unique_ptr<rvui::LearnOverlay> freezeOverlay;
     rvui::StringKeyboard keyboard;
     rvui::DecayCurve decayCurve { proc, keyboard };
+    rvui::ChordLaneStrip chordLane { proc };
     std::vector<std::unique_ptr<rvui::Panel>> panels;
     std::unique_ptr<rvui::PresetBrowser> browser;
 

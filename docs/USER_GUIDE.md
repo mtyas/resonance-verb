@@ -45,6 +45,22 @@ Follow works on top of any **Mode**, so held keys still add strings. **Follow Ti
 before the strings change: short for fast changes, longer to ignore passing notes. When the input goes quiet or has no
 clear pitch, such as drums, the last strings stay open.
 
+### Chord lane: strings that follow the song
+
+The strip above the panels holds up to eight chords. Switch **Chords** on and each one opens its strings, between
+**Low** and **High**, for as long as the first menu says (1 beat to 4 bars); the second menu sets how many there are
+before the lane starts again. Click a chord to change it: *Keep* stays on the chord before it, *None* closes the
+strings. The line under a chord shows where the song is. While the song is stopped, the chord at its position stays
+open, so you can hear it.
+
+The lane works on top of any **Mode** and with Follow, and every chord can be automated.
+
+### Reverb Only: the reverb on its own channel
+
+The plugin has a second stereo output, **Reverb Only**, that carries the finished reverb without the dry sound,
+whatever **Dry/Wet** says. It is off until you switch it on in your DAW (the way you would for a multi-output
+instrument). The main output does not change.
+
 ## Pedal, Freeze and the sidechain
 
 - **Pedal** (and MIDI **CC64**) is continuous, like a real sustain pedal. Below about 20 % the dampers grip
@@ -64,6 +80,7 @@ clear pitch, such as drums, the last strings stay open.
 | Mode | MIDI / MIDI Latch / Scale (MIDI) | How strings are opened (see above) |
 | Scale, Root | 22 scales, C–B (Major, C) | Scale mode's pitch set |
 | Low, High | A0–C8 (C2, C6) | The range for Scale mode and Follow |
+| Chords (the strip above the panels) | Off / On (Off) | Opens the strings of up to 8 chords in time with the song (see above) |
 | Pedal | 0–100 % (0) | Continuous sustain pedal / half-pedal |
 | Freeze (header) | Off / On | Hold everything that's ringing |
 

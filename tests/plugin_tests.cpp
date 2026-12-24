@@ -277,6 +277,139 @@ int main()
         window.reset();
     }
 
+    std::puts ("Chord lane");
+    {
+        struct Song : juce::AudioPlayHead
+        {
+            double beats = 0.0;
+            bool playing = true;
+            juce::Optional<PositionInfo> getPosition() const override
+            {
+                PositionInfo info;
+                info.setPpqPosition (beats);
+                info.setBpm (120.0);
+                info.setTimeSignature (TimeSignature { 3, 4 });
+                info.setIsPlaying (playing);
+                return info;
+            }
+        };
+        // Plays from a place in the song, 120 bpm in 3/4, and returns the sound
+        const auto play = [&] (ResonanceVerbProcessor& c, Song& song, int blockSize, int length)
+        {
+            juce::AudioBuffer<float> all (2, length);
+            juce::MidiBuffer midi;
+            for (int pos = 0; pos < length; pos += blockSize)
+            {
+                juce::AudioBuffer<float> block (2, blockSize);
+                const int first = juce::roundToInt (song.beats * 24000.0);   // noise that belongs to the place in the song
+                for (int i = 0; i < blockSize; ++i)
+                    for (int ch = 0; ch < 2; ++ch) block.setSample (ch, i, juce::Random (first + i).nextFloat() * 0.2f);
+                c.processBlock (block, midi);
+                for (int ch = 0; ch < 2; ++ch) all.copyFrom (ch, pos, block, ch, 0, blockSize);
+                if (song.playing) song.beats += blockSize * 2.0 / 48000.0;
+            }
+            return all;
+        };
+        const auto openClasses = [] (const ResonanceVerbProcessor& c)
+        {
+            int mask = 0;
+            for (int n = 0; n < 128; ++n) if (c.isStringOpen (n)) mask |= 1 << (n % 12);
+            return mask;
+        };
+        const auto chord = [] (std::initializer_list<int> notes) { int m = 0; for (int n : notes) m |= 1 << n; return m; };
+        const auto start = [&] (ResonanceVerbProcessor& c, Song& song)
+        {
+            isolate (c, dir);
+            c.setPlayHead (&song);
+            c.setRateAndBufferSizeDetails (48000.0, 480);
+            c.prepareToPlay (48000.0, 480);
+        };
+        Song song;
+        ResonanceVerbProcessor c;
+        start (c, song);
+        play (c, song, 480, 4800);
+        check (openClasses (c) == 0 && c.getLaneStep() == -1, "Off: no strings");
+        gestureSet (c, "laneOn", 1.0f);
+        song.beats = 0.1;
+        play (c, song, 480, 480);
+        const bool first = openClasses (c) == chord ({ 0, 4, 7 }) && c.getLaneStep() == 0;
+        song.beats = 3.1;   // the second bar in 3/4
+        play (c, song, 480, 480);
+        const bool second = openClasses (c) == chord ({ 9, 0, 4 }) && c.getLaneStep() == 1;
+        song.beats = 12.1;  // four chords later it starts again
+        play (c, song, 480, 480);
+        check (first && second && openClasses (c) == chord ({ 0, 4, 7 }), "C, then A minor in the second bar, and round again");
+        gestureSet (c, "lane2", (float) ChordLane::kKeep);
+        gestureSet (c, "lane3", (float) ChordLane::kNone);
+        song.beats = 3.1;
+        play (c, song, 480, 480);
+        const bool kept = openClasses (c) == chord ({ 0, 4, 7 });
+        song.beats = 6.1;
+        play (c, song, 480, 480);
+        check (kept && openClasses (c) == 0, "Keep stays on the chord, None closes the strings");
+        song.playing = false;
+        song.beats = 9.5;
+        play (c, song, 480, 9600);
+        check (openClasses (c) == chord ({ 7, 11, 2 }) && c.getLaneStep() == 3, "Stopped: the chord at that place");
+        const auto stepText = c.apvts.getParameter ("lane2")->getText (c.apvts.getParameter ("lane2")->convertTo0to1 ((float) ChordLane::choiceFor (6, 1)), 20);
+        check (stepText == "F#m", "Chord names", stepText);
+
+        // The change comes in the middle of a block, on its sample: as if the host had split the block there
+        const auto render = [&] (std::vector<int> blocks)
+        {
+            Song at;
+            at.beats = 2.9;   // 2400 samples before the second bar
+            ResonanceVerbProcessor d;
+            start (d, at);
+            gestureSet (d, "laneOn", 1.0f);
+            std::vector<float> sound;
+            for (const int size : blocks)
+            {
+                const auto part = play (d, at, size, size);
+                sound.insert (sound.end(), part.getReadPointer (0), part.getReadPointer (0) + size);
+            }
+            return sound;
+        };
+        const auto inside = render ({ 256, 256, 256, 256, 256, 256, 256, 256, 480, 480, 480 });
+        check (inside == render ({ 256, 256, 256, 256, 256, 256, 256, 256, 352, 128, 480, 480 }), "The chord changes on its exact sample");
+        check (inside != render ({ 256, 256, 256, 256, 256, 256, 256, 256, 300, 180, 480, 480 }), "and splitting it anywhere else sounds different");
+    }
+
+    std::puts ("Reverb-only output");
+    {
+        ResonanceVerbProcessor c;
+        isolate (c, dir);
+        auto layout = c.getBusesLayout();
+        check (layout.outputBuses.size() == 2 && layout.outputBuses[1].isDisabled(), "Off until the host asks for it");
+        layout.outputBuses.getReference (1) = juce::AudioChannelSet::stereo();
+        layout.inputBuses.getReference (1) = juce::AudioChannelSet::stereo();
+        check (c.setBusesLayout (layout), "The host can switch it on, with the sidechain too");
+        c.setRateAndBufferSizeDetails (48000.0, 256);
+        c.prepareToPlay (48000.0, 256);
+        gestureSet (c, "mode", 2.0f);
+        gestureSet (c, "mix", 0.25f);
+        juce::AudioBuffer<float> block (4, 256);
+        juce::MidiBuffer midi;
+        juce::Random noise (9);
+        float worst = 0.0f, loudest = 0.0f;
+        for (int b = 0; b < 200; ++b)
+        {
+            block.clear();
+            float dry[2][256];
+            for (int ch = 0; ch < 2; ++ch) for (int i = 0; i < 256; ++i) block.setSample (ch, i, dry[ch][i] = noise.nextFloat() * 0.2f - 0.1f);
+            c.processBlock (block, midi);
+            if (b < 50) continue;   // the mix glides to its value
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < 256; ++i)
+                {
+                    const float wet = block.getSample (2 + ch, i);
+                    worst = juce::jmax (worst, std::abs (block.getSample (ch, i) - (0.75f * dry[ch][i] + 0.25f * wet)));
+                    loudest = juce::jmax (loudest, std::abs (wet));
+                }
+        }
+        check (worst < 1.0e-4f && loudest > 0.01f, "It is the reverb without the dry sound, whatever Dry/Wet says", juce::String (worst, 6));
+    }
+
     std::puts ("Session state");
     {
         juce::MemoryBlock state;
@@ -301,7 +434,7 @@ int main()
             isolate (a, dir);
             juce::Random rng (7);
             std::vector<float> set;
-            for (auto* prm : a.getParameters()) { const float v = rng.nextFloat(); prm->setValue (v); set.push_back (prm->getValue()); }
+            for (auto* prm : a.getParameters()) { const float v = prm->isBoolean() ? (float) rng.nextInt (2) : rng.nextFloat(); prm->setValue (v); set.push_back (prm->getValue()); }
             juce::MemoryBlock sa;
             a.getStateInformation (sa);
             ResonanceVerbProcessor b;

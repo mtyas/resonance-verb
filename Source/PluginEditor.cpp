@@ -244,6 +244,115 @@ Panel::Panel (juce::String t, ResonanceVerbProcessor& p,
     }
 }
 
+// ---------------------------------------------------------------- chord lane
+ChordLaneStrip::ChordLaneStrip (ResonanceVerbProcessor& p) : proc (p), onAtt (p.apvts, "laneOn", onButton)
+{
+    onButton.setClickingTogglesState (true);
+    onButton.setTitle ("Chord lane");
+    onButton.setTooltip ("Open the strings of these chords, between Low and High, in time with the song. While the song is stopped, the chord at its position stays open");
+    onButton.setColour (juce::TextButton::buttonOnColourId, colours::brass);
+    onButton.setColour (juce::TextButton::textColourOnId, colours::background);
+    lengthBox.addItemList (ChordLane::lengthNames(), 1);
+    lengthBox.setTitle ("Chord length");
+    lengthBox.setTooltip ("How long each chord lasts");
+    for (int i = 1; i <= ChordLane::kSteps; ++i)
+        countBox.addItem (i == 1 ? juce::String ("1 chord") : juce::String (i) + " chords", i);
+    countBox.setTitle ("Number of chords");
+    countBox.setTooltip ("How many chords there are before the lane starts again");
+    lengthAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "laneLen", lengthBox);
+    countAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "laneCount", countBox);
+    for (auto* c : std::initializer_list<juce::Component*> { &onButton, &lengthBox, &countBox }) addAndMakeVisible (c);
+    for (int i = 0; i < ChordLane::kSteps; ++i)
+    {
+        auto& b = steps[(size_t) i];
+        b.setTitle ("Chord " + juce::String (i + 1));
+        b.setTooltip ("Choose a chord. Keep stays on the chord before; None closes the strings");
+        b.onClick = [this, i] { showMenu (i); };
+        addAndMakeVisible (b);
+    }
+    timerCallback();
+    startTimerHz (20);
+}
+
+void ChordLaneStrip::paint (juce::Graphics& g)
+{
+    g.setColour (colours::panel);
+    g.fillRoundedRectangle (getLocalBounds().toFloat(), 5.0f);
+    if (playing >= 0 && playing < (int) steps.size())
+    {
+        g.setColour (colours::brass);
+        g.fillRect (steps[(size_t) playing].getBounds().withY (getHeight() - 3).withHeight (2).reduced (4, 0));
+    }
+}
+
+void ChordLaneStrip::resized()
+{
+    auto area = getLocalBounds().reduced (4, 4);
+    onButton.setBounds (area.removeFromLeft (76));
+    area.removeFromLeft (4);
+    lengthBox.setBounds (area.removeFromLeft (92));
+    area.removeFromLeft (4);
+    countBox.setBounds (area.removeFromLeft (100));
+    area.removeFromLeft (8);
+    for (int i = 0; i < ChordLane::kSteps; ++i)
+        steps[(size_t) i].setBounds (area.getX() + area.getWidth() * i / ChordLane::kSteps, area.getY(), area.getWidth() / ChordLane::kSteps - 4, area.getHeight());
+}
+
+void ChordLaneStrip::showMenu (int step)
+{
+    const auto names = ChordLane::stepNames();
+    const int now = ChordLane::choiceOf (proc.apvts.getRawParameterValue (ChordLane::stepId (step)));
+    const int shapes = (int) rv::ChordFollower::shapes().size();
+    const auto choose = [safe = juce::Component::SafePointer<ChordLaneStrip> (this), step] (int choice)
+    {
+        return [safe, step, choice] { if (safe != nullptr) safe->setStep (step, choice); };
+    };
+    juce::PopupMenu menu;
+    menu.addItem ("Keep the chord before", true, now == ChordLane::kKeep, choose (ChordLane::kKeep));
+    menu.addItem ("None", true, now == ChordLane::kNone, choose (ChordLane::kNone));
+    menu.addSeparator();
+    for (int root = 0; root < 12; ++root)
+    {
+        juce::PopupMenu chords;
+        for (int s = 0; s < shapes; ++s)
+        {
+            const int choice = ChordLane::choiceFor (root, s);
+            chords.addItem (names[choice], true, now == choice, choose (choice));
+        }
+        menu.addSubMenu (names[ChordLane::choiceFor (root, 0)], chords, true, nullptr,
+                         now >= ChordLane::choiceFor (root, 0) && now < ChordLane::choiceFor (root, 0) + shapes);
+    }
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&steps[(size_t) step]));
+}
+
+void ChordLaneStrip::setStep (int step, int choice)
+{
+    auto* p = proc.apvts.getParameter (ChordLane::stepId (step));
+    p->beginChangeGesture();
+    p->setValueNotifyingHost (p->convertTo0to1 ((float) choice));
+    p->endChangeGesture();
+    timerCallback();
+}
+
+void ChordLaneStrip::timerCallback()
+{
+    const bool on = proc.apvts.getRawParameterValue ("laneOn")->load() > 0.5f;
+    const int count = ChordLane::choiceOf (proc.apvts.getRawParameterValue ("laneCount")) + 1;
+    for (int i = 0; i < ChordLane::kSteps; ++i)
+    {
+        const int choice = ChordLane::choiceOf (proc.apvts.getRawParameterValue (ChordLane::stepId (i)));
+        steps[(size_t) i].setButtonText (choice == ChordLane::kKeep ? juce::String ("-")
+                                         : proc.apvts.getParameter (ChordLane::stepId (i))->getCurrentValueAsText());
+        steps[(size_t) i].setVisible (i < count);
+        steps[(size_t) i].setAlpha (on ? 1.0f : 0.5f);
+    }
+    if (const int step = proc.getLaneStep(); step != playing)
+    {
+        playing = step;
+        repaint();
+    }
+}
+
 // ---------------------------------------------------------------- decay curve
 DecayCurve::DecayCurve (ResonanceVerbProcessor& p, juce::MidiKeyboardComponent& k) : proc (p), keyboard (k)
 {
@@ -548,8 +657,9 @@ ResonanceVerbEditor::ResonanceVerbEditor (ResonanceVerbProcessor& p)
     for (auto& panel : panels) addAndMakeVisible (*panel);
 
     addAndMakeVisible (decayCurve);
+    addAndMakeVisible (chordLane);
 
-    setSize (1240, 830);
+    setSize (1240, 850);
     timerCallback();
     startTimerHz (30);
 }
@@ -744,6 +854,8 @@ void ResonanceVerbEditor::resized()
     keyboard.setKeyWidth ((float) kb.getWidth() / 52.0f);   // 52 white keys, A0..C8
 
     decayCurve.setBounds (area.removeFromTop (40).reduced (16, 0));
+    area.removeFromTop (4);
+    chordLane.setBounds (area.removeFromTop (34).reduced (16, 0));
 
     area.reduce (12, 8);
     panelArea = area;

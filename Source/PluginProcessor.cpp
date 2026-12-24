@@ -164,8 +164,18 @@ juce::AudioProcessorValueTreeState::ParameterLayout ResonanceVerbProcessor::crea
         curve->addChild (fp (decayPointId (i).toRawUTF8(), names[i], skewed (0.1f, 10.0f, 1.0f), 1.0f, "x"));
     }
 
+    auto lane = std::make_unique<juce::AudioProcessorParameterGroup> ("chordLane", "Chord Lane", "|");
+    lane->addChild (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { "laneOn", 1 }, "Chord Lane", false),
+                    std::make_unique<APC> (juce::ParameterID { "laneLen", 1 }, "Chord Length", ChordLane::lengthNames(), 2),
+                    std::make_unique<APC> (juce::ParameterID { "laneCount", 1 }, "Chord Steps",
+                                           juce::StringArray { "1", "2", "3", "4", "5", "6", "7", "8" }, 3));
+    const int firstChords[] = { ChordLane::choiceFor (0, 0), ChordLane::choiceFor (9, 1), ChordLane::choiceFor (5, 0), ChordLane::choiceFor (7, 0) };   // C Am F G
+    for (int i = 0; i < ChordLane::kSteps; ++i)
+        lane->addChild (std::make_unique<APC> (juce::ParameterID { ChordLane::stepId (i), 1 }, "Chord " + juce::String (i + 1),
+                                               ChordLane::stepNames(), i < 4 ? firstChords[i] : ChordLane::kKeep));
+
     l.add (std::move (input), std::move (perf), std::move (res), std::move (character), std::move (tune),
-           std::move (blur), std::move (space), std::move (out), std::move (follow), std::move (more), std::move (curve));
+           std::move (blur), std::move (space), std::move (out), std::move (follow), std::move (more), std::move (curve), std::move (lane));
     return l;
 }
 
@@ -173,7 +183,8 @@ ResonanceVerbProcessor::ResonanceVerbProcessor()
     : AudioProcessor (BusesProperties()
                           .withInput  ("Input",     juce::AudioChannelSet::stereo(), true)
                           .withOutput ("Output",    juce::AudioChannelSet::stereo(), true)
-                          .withInput  ("Sidechain", juce::AudioChannelSet::stereo(), false)),
+                          .withInput  ("Sidechain", juce::AudioChannelSet::stereo(), false)
+                          .withOutput ("Reverb Only", juce::AudioChannelSet::stereo(), false)),
       apvts (*this, nullptr, "ResonanceVerb", createLayout())
 {
     auto p = [this] (const char* id) { return apvts.getRawParameterValue (id); };
@@ -188,7 +199,9 @@ ResonanceVerbProcessor::ResonanceVerbProcessor()
             p ("compThr"), p ("compRatio"), p ("compAtk"), p ("compRel"), p ("makeup"),
             p ("width"), p ("mix"), p ("out"), p ("follow"), p ("followTime"),
             p ("strSet"), p ("prepared"), p ("bow"),
-            { p ("decay1"), p ("decay2"), p ("decay3"), p ("decay4"), p ("decay5") } };
+            { p ("decay1"), p ("decay2"), p ("decay3"), p ("decay4"), p ("decay5") },
+            p ("laneOn"), p ("laneLen"), p ("laneCount"),
+            { p ("lane1"), p ("lane2"), p ("lane3"), p ("lane4"), p ("lane5"), p ("lane6"), p ("lane7"), p ("lane8") } };
 
     parameterList = getParameters();
     gestureStartValues.resize ((size_t) parameterList.size());
@@ -386,6 +399,12 @@ bool ResonanceVerbProcessor::isBusesLayoutSupported (const BusesLayout& layouts)
         if (! sc.isDisabled() && sc != juce::AudioChannelSet::mono() && sc != juce::AudioChannelSet::stereo())
             return false;
     }
+    if (layouts.outputBuses.size() > 1)
+    {
+        const auto wet = layouts.getChannelSet (false, 1);
+        if (! wet.isDisabled() && wet != juce::AudioChannelSet::stereo())
+            return false;
+    }
     const auto in  = layouts.getMainInputChannelSet();
     const auto out = layouts.getMainOutputChannelSet();
     if (out == juce::AudioChannelSet::stereo())
@@ -553,25 +572,49 @@ void ResonanceVerbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     pullParameters();
     keyboardState.processNextMidiBuffer (midi, 0, n, true);   // merge on-screen keyboard
 
+    beatsPerSample = 0.0;
+    if (auto* playHead = getPlayHead())
+        if (const auto song = playHead->getPosition())
+        {
+            if (const auto ppq = song->getPpqPosition()) songBeats = *ppq;
+            if (const auto signature = song->getTimeSignature(); signature.hasValue() && signature->numerator > 0 && signature->denominator > 0)
+                barBeats = 4.0 * signature->numerator / signature->denominator;
+            if (song->getIsPlaying() && getSampleRate() > 0.0)
+                beatsPerSample = song->getBpm().orFallback (120.0) / 60.0 / getSampleRate();
+        }
+
     float* L = buffer.getWritePointer (0);
     float* R = numOut > 1 ? buffer.getWritePointer (1) : nullptr;
 
-    // Sample-accurate MIDI: render up to each event, then apply it.
+    // The reverb on its own, for a separate mixer channel
+    float* wetL = nullptr;
+    float* wetR = nullptr;
+    if (auto* wetBus = getBus (false, 1); wetBus != nullptr && wetBus->isEnabled())
+        if (auto wet = getBusBuffer (buffer, false, 1); wet.getNumChannels() >= 2)
+        {
+            wetL = wet.getWritePointer (0);
+            wetR = wet.getWritePointer (1);
+        }
+
+    // Sample-accurate MIDI: render up to each event, then apply it. The same goes for the chord lane.
     int pos = 0;
+    const auto render = [&] (int end)
+    {
+        while (pos < end)
+        {
+            const int stop = updateLane (pos, end);
+            core.process (L + pos, R != nullptr ? R + pos : nullptr, stop - pos,
+                          scL != nullptr ? scL + pos : nullptr, scR != nullptr ? scR + pos : nullptr,
+                          wetL != nullptr ? wetL + pos : nullptr, wetR != nullptr ? wetR + pos : nullptr);
+            pos = stop;
+        }
+    };
     for (const auto meta : midi)
     {
-        const int t = juce::jlimit (0, n, meta.samplePosition);
-        if (t > pos)
-        {
-            core.process (L + pos, R != nullptr ? R + pos : nullptr, t - pos,
-                          scL != nullptr ? scL + pos : nullptr, scR != nullptr ? scR + pos : nullptr);
-            pos = t;
-        }
+        render (juce::jlimit (0, n, meta.samplePosition));
         handleMidi (meta.getMessage());
     }
-    if (pos < n)
-        core.process (L + pos, R != nullptr ? R + pos : nullptr, n - pos,
-                      scL != nullptr ? scL + pos : nullptr, scR != nullptr ? scR + pos : nullptr);
+    render (n);
 
     activeVoices.store (core.getActiveVoices(), std::memory_order_relaxed);
     followedChord.store (core.getFollowedChord(), std::memory_order_relaxed);
@@ -580,6 +623,26 @@ void ResonanceVerbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         stringEnergy[(size_t) note].store (core.getStringEnergy (note), std::memory_order_relaxed);
         stringOpen[(size_t) note].store (core.isStringOpen (note), std::memory_order_relaxed);
     }
+}
+
+/** Opens the strings of the step at this position, and returns where the next step starts, or end if that is later */
+int ResonanceVerbProcessor::updateLane (int position, int end)
+{
+    if (raw.laneOn->load() < 0.5f)
+    {
+        core.setLane (0);
+        laneStep.store (-1, std::memory_order_relaxed);
+        return end;
+    }
+    const int count = ChordLane::choiceOf (raw.laneCount) + 1;
+    const double length = ChordLane::stepBeats (ChordLane::choiceOf (raw.laneLength), barBeats);
+    const double index = std::floor ((songBeats + position * beatsPerSample) / length + 1.0e-6);
+    const int step = (int) (index - std::floor (index / count) * count);
+    core.setLane (ChordLane::maskFor (raw.laneSteps, count, juce::jlimit (0, count - 1, step)));
+    laneStep.store (step, std::memory_order_relaxed);
+    if (beatsPerSample <= 0.0) return end;
+    const double next = std::ceil (((index + 1.0) * length - songBeats) / beatsPerSample - 1.0e-3);
+    return next < (double) end ? juce::jmax (position + 1, (int) next) : end;
 }
 
 juce::String ResonanceVerbProcessor::getFollowedChordName() const
