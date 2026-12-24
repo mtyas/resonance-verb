@@ -55,6 +55,19 @@ oldest is taken.
 
 ![Double decay](images/double_decay.svg)
 
+### String sets, preparations and the E-bow
+A **string set** changes the numbers above: strings per note, inharmonicity, losses, how the decay shortens
+towards the treble, and the level of the even partials. The two sets of bars replace the harmonic series with a
+bar's modes (1 : 3.98 : 10.4 : 17.8 for a tuned vibraphone bar, 1 : 2.756 : 5.404 : 8.933 … for a plain one).
+
+A **preparation** is an object at a place *x* along the string (6–30 % of its length, fixed per note). Partial *n*
+notices it in proportion to its motion there, `sin²(nπx)`. Rubber adds loss, a bolt's mass lowers the partial by
+`1/√(1 + 1.2·p·sin²(nπx))`, and a screw stiffens the string and raises it.
+
+The **E-bow** changes the loss of the three lowest partials 750 times a second. The loss is
+`6·(swing/goal − 1)` per second, but never more than the string's own, so a quiet partial grows, a loud one
+decays normally, and both meet at the goal. A string at rest stays at rest.
+
 ### Halo: bridge coupling that can't run away
 The first version fed every string with the other strings' output. That is a feedback network, and with
 Inharmonicity, Stretch and Detune at 0 the octave partials coincide exactly and it ran away by +50 dB.
@@ -99,7 +112,7 @@ the exact sample it arrives (the block is split at each event).
 
 ## Verification
 
-`rv_render` (47 checks) and `rv_plugin_tests` (33 checks) run on every CI build. Selected results (48 kHz):
+`rv_render` (71 checks) and `rv_plugin_tests` (39 checks) run on every CI build. Selected results (48 kHz):
 
 | Check | Result |
 |---|---|
@@ -132,6 +145,5 @@ These are kept here because each one now has a regression test:
 
 ## Ideas for the future
 - An AVX 8-wide path (48 lanes is divisible by 8) with runtime CPU dispatch.
-- MTS-ESP / Scala tuning (`Tuning::noteHz` is already there).
 - MPE / per-note pitch bend (a bend ratio per voice).
 - Smoother automation of layout parameters (Decay, Brightness, …) by interpolating instead of rebuilding.

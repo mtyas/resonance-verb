@@ -65,6 +65,28 @@ int main()
     auto& pm = p.getPresetManager();
     auto& um = p.getUndoManager();
 
+    std::puts ("Older sessions");
+    {
+        ResonanceVerbProcessor old;
+        juce::MemoryBlock state;
+        old.getStateInformation (state);
+        auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+        auto* params = xml->getChildByName ("ResonanceVerb");
+        for (auto* e = params->getFirstChildElement(); e != nullptr;)
+        {
+            auto* next = e->getNextElement();
+            if (juce::StringArray ("strSet", "prepared", "bow").contains (e->getStringAttribute ("id"))) params->removeChildElement (e, true);
+            e = next;
+        }
+        juce::AudioProcessor::copyXmlToBinary (*xml, state);
+        ResonanceVerbProcessor fresh;
+        fresh.apvts.getParameter ("bow")->setValueNotifyingHost (0.8f);
+        fresh.apvts.getParameter ("strSet")->setValueNotifyingHost (1.0f);
+        fresh.setStateInformation (state.getData(), (int) state.getSize());
+        check (fresh.apvts.getRawParameterValue ("bow")->load() == 0.0f && fresh.apvts.getRawParameterValue ("strSet")->load() == 0.0f,
+               "Parameters missing from an older session get their defaults", "");
+    }
+
     std::puts ("Factory presets");
     {
         juce::StringArray bad;

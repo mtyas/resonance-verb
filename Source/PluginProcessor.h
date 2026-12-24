@@ -135,7 +135,7 @@ private:
             *mode, *scaleRoot, *scale, *scaleLow, *scaleHigh, *pedal, *freeze,
             *blur, *blurSize, *blurTail, *blurMod,
             *preDelay, *lowCut, *tilt, *duck, *duckRel,
-            *thr, *ratio, *atk, *rel, *makeup, *width, *mix, *out, *follow, *followTime;
+            *thr, *ratio, *atk, *rel, *makeup, *width, *mix, *out, *follow, *followTime, *strSet, *prepared, *bow;
     } raw {};
 
     JUCE_DECLARE_WEAK_REFERENCEABLE (ResonanceVerbProcessor)

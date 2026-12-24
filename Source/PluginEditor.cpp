@@ -373,7 +373,7 @@ ResonanceVerbEditor::ResonanceVerbEditor (ResonanceVerbProcessor& p)
         { "unison", "Unison" } }));
     panels.push_back (std::make_unique<P> ("Character", proc, L {
         { "halo", "Halo" }, { "doubleDecay", "Dbl Decay" }, { "body", "Body" }, { "bodySize", "Body Size" },
-        { "bleed", "Bleed" } }));
+        { "bleed", "Bleed" }, { "strSet", "String Set" }, { "prepared", "Prepared" }, { "bow", "E-Bow" } }));
     panels.push_back (std::make_unique<P> ("Tuning", proc, L {
         { "a4", "A4" }, { "stretch", "Stretch" }, { "bendRange", "Bend" },
         { "temper", "Temperament" }, { "root", "Temp. Root" } }));

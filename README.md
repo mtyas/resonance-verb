@@ -26,6 +26,8 @@ soundboard, and strings that pass energy to one another through the bridge.
   click-free modal resonators. They're vectorised with SSE2/NEON, so 48 notes use about 6 % of one CPU core.
 - Real piano physics: stiff-string inharmonicity `fₙ = n·f₀·√(1+Bn²)`, frequency-dependent damping,
   Weinreich double decay, octave stretch, and bridge coupling between strings ("Halo").
+- Six **string sets**: grand piano, harp, sitar strings, dulcimer, vibraphone and chime bars.
+- **Prepared** strings (rubber, bolts, screws) and an **E-Bow** that keeps open strings singing.
 - Soundboard body, plus "Bleed": the muffled ring of a piano with every damper down.
 
 **Playing the strings**
@@ -46,7 +48,7 @@ soundboard, and strings that pass energy to one another through the bridge.
 
 **Workflow**
 - **Undo / redo** for every edit and preset load (⌘Z / ⇧⌘Z, Ctrl+Z / Ctrl+Y).
-- **Preset browser** with 18 factory presets, user presets, categories, search, favourites, import and Show Folder.
+- **Preset browser** with 22 factory presets, user presets, categories, search, favourites, import and Show Folder.
 - **MIDI learn on every control**, with mappings saved in your session and an optional default mapping.
 - An 88-key display showing which strings are open and how hard each one is ringing.
 

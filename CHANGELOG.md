@@ -5,7 +5,12 @@
 - **Follow**: recognises the chord (or the notes) in the input or the sidechain and opens the matching strings
   between Low and High. Follow Time sets how long a change must last.
 - Scala scales (`.scl`), keyboard maps (`.kbm`), built-in scales and MTS-ESP, saved with the session.
-- New factory preset: *Follow the Chords*.
+- **String sets**: grand piano, harp, sitar strings, dulcimer, vibraphone and chime bars.
+- **Prepared**: rubber, bolts and screws between the strings, in a different place on every note.
+- **E-Bow**: keeps every open string sounding once the input has set it going.
+- Sessions from older versions get defaults for parameters they don't contain.
+- New factory presets: *Follow the Chords*, *Sitar Strings (D)*, *Bowed Strings (A Minor)*, *Prepared Piano (Chromatic)*,
+  *Vibraphone Bars (F Major 7)*.
 
 ## 0.9.0 (first public release)
 

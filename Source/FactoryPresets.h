@@ -87,6 +87,18 @@ inline const std::vector<FactoryPreset>& factoryPresets()
           "Listens to the input and opens the strings of the chord it hears. Good on guitars, keys and synths.",
           { { "follow", 1 }, { "scaleLow", 36 }, { "scaleHigh", 84 }, { "decay", 7 }, { "release", 0.6f },
             { "halo", 0.35f }, { "duck", 0.25f }, { "mix", 0.45f } } },
+        { "Sitar Strings (D)", "Experimental", "The thin sympathetic strings of a sitar, tuned to D major. Bright and long.",
+          { { "strSet", 2 }, { "mode", 2 }, { "scaleRoot", 2 }, { "scale", 1 }, { "scaleLow", 50 }, { "scaleHigh", 81 },
+            { "decay", 12 }, { "bright", 0.6f }, { "halo", 0.5f }, { "body", 0.5f }, { "bodySize", 0.2f }, { "mix", 0.45f } } },
+        { "Bowed Strings (A Minor)", "Ambient", "Whatever the input wakes up keeps singing, as if every string had an E-bow.",
+          { { "bow", 0.6f }, { "mode", 2 }, { "scaleRoot", 9 }, { "scale", 10 }, { "scaleLow", 45 }, { "scaleHigh", 76 },
+            { "decay", 10 }, { "release", 1.0f }, { "blur", 0.6f }, { "blurTail", 4 }, { "makeup", 6 }, { "mix", 0.5f } } },
+        { "Prepared Piano (Chromatic)", "Experimental", "Rubber, bolts and screws between the strings: thuds, gongs and a few notes left alone.",
+          { { "prepared", 0.8f }, { "mode", 2 }, { "scale", 0 }, { "scaleLow", 40 }, { "scaleHigh", 88 }, { "decay", 6 },
+            { "body", 0.5f }, { "blur", 0.15f }, { "makeup", 8 }, { "mix", 0.5f } } },
+        { "Vibraphone Bars (F Major 7)", "Percussion", "Drums set off tuned metal bars.",
+          { { "strSet", 4 }, { "mode", 2 }, { "scaleRoot", 5 }, { "scale", 16 }, { "scaleLow", 53 }, { "scaleHigh", 89 },
+            { "decay", 9 }, { "bright", 0.6f }, { "duck", 0.3f }, { "blur", 0.25f }, { "mix", 0.45f } } },
     };
     return list;
 }

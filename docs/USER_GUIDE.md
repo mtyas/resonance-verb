@@ -100,6 +100,9 @@ clear pitch, such as drums, the last strings stay open.
 | Body | 0–100 % (30) | Soundboard colouration of the strings |
 | Body Size | 0–100 % (50) | Upright (small, higher modes) ↔ concert grand (large, lower modes) |
 | Bleed | 0–100 % (0) | The input rings the soundboard directly, as if every damper were down |
+| String Set | Grand Piano, Harp, Sitar Strings, Dulcimer, Vibraphone, Chime Bars (Grand Piano) | What is waiting to ring. The other controls work on every set; the bars have a few modes of their own instead of a string's overtones |
+| Prepared | 0–100 % (0) | Rubber, bolts and screws between the strings. Every note has its own object in its own place: some go dull, some turn into gongs, a few hardly change |
+| E-Bow | 0–100 % (0) | Keeps every open string sounding at this level once the input has set it going. Closing the string (damper, key or chord change) stops it |
 
 ### Tuning
 | Control | Range (default) | What it does |
@@ -184,6 +187,7 @@ No MIDI at all? Use **Scale** mode, or click the on-screen keyboard.
 - **Vocals**: *MIDI Latch* with the song's chords, Pre-Delay 20–40 ms, Duck 30–40 %.
 - **Pads from anything**: a long Decay, Blur Amount 80 %+, Tail 5 s+, then **Freeze**.
 - **Real piano realism**: Unison 3, Detune 1–2 ct, Halo 30–50 %, Double Decay 50–70 %, Body 30 %.
+- **Drones**: Scale mode or Latch with a few strings, **E-Bow** around 50 %. The input decides which strings wake up first.
 - More open strings means more energy. If big clusters get loud, lower **Excite** or raise the compressor ratio.
 
 ## Troubleshooting

@@ -150,8 +150,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout ResonanceVerbProcessor::crea
                                              juce::StringArray { "Off", "Chord", "Notes", "Chord (Sidechain)", "Notes (Sidechain)" }, 0),
                       fp ("followTime", "Follow Time", skewed (0.02f, 2.0f, 0.3f), 0.15f, "s"));
 
+    juce::StringArray setNames;
+    for (const auto& s : rv::stringSets()) setNames.add (s.name);
+    auto more = std::make_unique<juce::AudioProcessorParameterGroup> ("stringSet", "String Set", "|");
+    more->addChild (std::make_unique<APC> (juce::ParameterID { "strSet", 1 }, "String Set", setNames, 0),
+                    fp ("prepared", "Prepared", NR (0.0f, 1.0f), 0.0f, "%"),
+                    fp ("bow",      "E-Bow",    NR (0.0f, 1.0f), 0.0f, "%"));
+
     l.add (std::move (input), std::move (perf), std::move (res), std::move (character), std::move (tune),
-           std::move (blur), std::move (space), std::move (out), std::move (follow));
+           std::move (blur), std::move (space), std::move (out), std::move (follow), std::move (more));
     return l;
 }
 
@@ -172,7 +179,8 @@ ResonanceVerbProcessor::ResonanceVerbProcessor()
             p ("blur"), p ("blurSize"), p ("blurTail"), p ("blurMod"),
             p ("preDelay"), p ("lowCut"), p ("tilt"), p ("duck"), p ("duckRel"),
             p ("compThr"), p ("compRatio"), p ("compAtk"), p ("compRel"), p ("makeup"),
-            p ("width"), p ("mix"), p ("out"), p ("follow"), p ("followTime") };
+            p ("width"), p ("mix"), p ("out"), p ("follow"), p ("followTime"),
+            p ("strSet"), p ("prepared"), p ("bow") };
 
     parameterList = getParameters();
     gestureStartValues.resize ((size_t) parameterList.size());
@@ -418,6 +426,9 @@ void ResonanceVerbProcessor::pullParameters()
     p.res.spread         = raw.spread->load();
     p.res.halo           = raw.halo->load();
     p.res.doubleDecay    = raw.doubleDecay->load();
+    p.res.stringSet      = (int) raw.strSet->load();
+    p.res.prepared       = raw.prepared->load();
+    p.res.bow            = raw.bow->load();
     p.body               = raw.body->load();
     p.bodySize           = raw.bodySize->load();
     p.bleed              = raw.bleed->load();
@@ -619,7 +630,14 @@ void ResonanceVerbProcessor::setStateInformation (const void* data, int size)
     if (xml->hasTagName ("ResonanceVerbState"))
         paramsXml = xml->getChildByName (apvts.state.getType());
     if (paramsXml != nullptr && paramsXml->hasTagName (apvts.state.getType()))
-        apvts.replaceState (juce::ValueTree::fromXml (*paramsXml));
+    {
+        // Sessions from before a parameter existed get its default, not whatever was set before
+        auto state = juce::ValueTree::fromXml (*paramsXml);
+        for (auto* p : parameterList)
+            if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p); r != nullptr && ! state.getChildWithProperty ("id", r->getParameterID()).isValid())
+                state.appendChild (juce::ValueTree ("PARAM", { { "id", r->getParameterID() }, { "value", r->convertFrom0to1 (r->getDefaultValue()) } }), nullptr);
+        apvts.replaceState (state);
+    }
 
     if (auto* m = xml->getChildByName ("MIDIMAP"))
         midiMapFromString (m->getStringAttribute ("map"));

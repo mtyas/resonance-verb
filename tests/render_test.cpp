@@ -568,6 +568,77 @@ static void testMixTools()
 }
 
 // ------------------------------------------------------------------ full chain
+static double rmsOf (const std::vector<float>& y, double from, double to)
+{
+    double e = 0; size_t a = (size_t) (from * kSr), b = (size_t) (to * kSr);
+    for (size_t i = a; i < b; ++i) e += (double) y[i] * y[i];
+    return 10.0 * std::log10 (e / (double) (b - a) + 1e-30);
+}
+
+static void testStringSets()
+{
+    std::puts ("String sets, preparations and the E-bow");
+    Tuning t; t.stretch = 0;
+    // Every set rings at the note's pitch, at a level near the piano's, and dies away after the key is up
+    double piano = 0;
+    for (int set = 0; set < (int) stringSets().size(); ++set)
+    {
+        ResonatorSettings s; s.stringSet = set; s.halo = 0; s.unisonDetune = 0; s.doubleDecay = 0;
+        auto y = renderBank (s, t, (int) kSr * 5, [] (ResonatorBank& b, int pos) { if (pos == 0) for (int n : { 48, 57, 64 }) b.noteOn (n, 1); if (pos == 3 * 48000) b.allNotesOff(); }, true);
+        const double level = rmsOf (y, 1, 3), after = rmsOf (y, 4.5, 5);
+        if (set == 0) piano = level;
+        const double pitch = peakFreq (y.data() + 48000, 65536, 215, 225, 0.05);
+        check (std::abs (pitch - 220.0) < 1.0 && std::abs (level - piano) < 8.0 && after < -120, stringSet (set).name, fmt ("%.2f Hz, %.1f dB, after key-up %.0f dB", pitch, level, after));
+    }
+    {
+        ResonatorSettings s; s.stringSet = 5; s.hfDamping = 0; s.brightness = 1;
+        auto y = renderBank (s, t, 65536, [] (ResonatorBank& b, int pos) { if (pos == 0) b.noteOn (57, 1); }, false);
+        check (std::abs (peakFreq (y.data(), 48000, 560, 700, 0.5) - 220.0 * 2.756) < 2.0, "Chime bar's second mode is not harmonic", fmt ("%.1f Hz", peakFreq (y.data(), 48000, 560, 700, 0.5)));
+    }
+    // Everything open and everything turned up stays bounded, for every set
+    for (int set = 0; set < (int) stringSets().size(); ++set)
+    {
+        ResonatorSettings s; s.stringSet = set; s.halo = 1; s.unisonDetune = 0; s.inharmonicity = 0; s.decaySeconds = 30; s.hfDamping = 0; s.brightness = 1; s.prepared = set % 2 == 0 ? 0.0f : 1.0f; s.bow = 1;
+        auto y = renderBank (s, t, (int) kSr * 12, [] (ResonatorBank& b, int pos) { if (pos == 0) for (int n = 24; n < 80; ++n) b.noteOn (n, 1); }, true);
+        const double early = rmsOf (y, 4, 6), late = rmsOf (y, 10, 12);
+        check (late < early + 3.0 && late < 12.0, "56 strings, Halo, 30 s and E-bow at full: no runaway", std::string (stringSet (set).name) + fmt (" %.1f -> %.1f dB", early, late));
+    }
+    // Preparations change some notes much and leave the pitch of most recognisable
+    {
+        ResonatorSettings plain, prep; prep.prepared = 1;
+        int changed = 0;
+        for (int note = 48; note < 72; ++note)
+        {
+            auto play = [&] (const ResonatorSettings& s) { return renderBank (s, t, 48000, [note] (ResonatorBank& b, int pos) { if (pos == 0) b.noteOn (note, 1); }, false); };
+            const auto a = play (plain), b = play (prep);
+            const double loss = rmsOf (a, 0.5, 1) - rmsOf (b, 0.5, 1), f = t.frequency (note), shift = std::abs (1200 * std::log2 (peakFreq (b.data(), 48000, f * 0.7, f * 1.45, 0.25) / f));
+            if (loss > 6 || shift > 20) ++changed;
+        }
+        check (changed > 12, "Prepared changes most of the strings", fmt ("%.0f of 24", changed));
+    }
+    // A short input keeps a bowed string singing; without the bow it dies, and the damper stops both
+    {
+        auto play = [&] (float bow, float click)
+        {
+            ResonatorSettings s; s.bow = bow; s.decaySeconds = 2; s.halo = 0; s.maxUnison = 1;   // one string, so nothing beats
+            return renderBank (s, t, (int) kSr * 10, [click] (ResonatorBank& b, int pos) { if (pos == 0 && click > 0) b.noteOn (57, 1); if (pos == 64 && click <= 0) b.noteOn (57, 1); if (pos == 8 * 48000) b.allNotesOff(); }, false);
+        };
+        const auto off = play (0, 1), half = play (0.5f, 1), full = play (1, 1), untouched = play (1, 0);
+        check (rmsOf (full, 6, 8) > rmsOf (off, 6, 8) + 40, "E-bow sustains a string", fmt ("%.1f dB, without %.1f dB", rmsOf (full, 6, 8), rmsOf (off, 6, 8)));
+        check (std::abs (rmsOf (full, 4, 6) - rmsOf (full, 6, 8)) < 0.5, "at a steady level", fmt ("%.2f, %.2f dB", rmsOf (full, 4, 6), rmsOf (full, 6, 8)));
+        check (std::abs (rmsOf (full, 6, 8) - rmsOf (half, 6, 8) - 6.0) < 1.0, "set by the control", fmt ("%.1f dB at half", rmsOf (half, 6, 8)));
+        check (rmsOf (full, 9.5, 10) < -90, "until the damper falls", fmt ("%.0f dB", rmsOf (full, 9.5, 10)));
+        check (rmsOf (untouched, 0, 10) < -200, "and never starts one by itself", fmt ("%.0f dB", rmsOf (untouched, 0, 10)));
+        check (std::abs (peakFreq (full.data() + 6 * 48000, 65536, 215, 225, 0.05) - 220) < 0.7, "in tune", fmt ("%.2f Hz", peakFreq (full.data() + 6 * 48000, 65536, 215, 225, 0.05)));
+    }
+    // Lifting the bow hands the string back to its own decay
+    {
+        ResonatorSettings s; s.bow = 1; s.decaySeconds = 2; s.halo = 0;
+        auto y = renderBank (s, t, (int) kSr * 6, [&s] (ResonatorBank& b, int pos) { if (pos == 0) b.noteOn (57, 1); if (pos == 3 * 48000) { s.bow = 0; b.setSettings (s); } }, false);
+        check (rmsOf (y, 5, 5.5) < rmsOf (y, 2, 3) - 25, "Bow off: the string decays again", fmt ("%.1f -> %.1f dB", rmsOf (y, 2, 3), rmsOf (y, 5, 5.5)));
+    }
+}
+
 static CoreParams defaultParams()
 {
     CoreParams p;
@@ -800,6 +871,7 @@ int main (int argc, char** argv)
     testPerformance();
     testCharacter();
     testMixTools();
+    testStringSets();
     std::puts ("");
     benchmark();
     std::puts ("");
