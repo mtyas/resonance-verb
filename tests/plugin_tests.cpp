@@ -3,6 +3,8 @@
 // session state. Uses a temporary preset folder and settings file; never touches the
 // user's real presets, settings or Trash.
 #include "PluginProcessor.h"
+#include "PluginEditor.h"
+#include "ABCompareTest.h"
 
 namespace
 {
@@ -64,6 +66,28 @@ int main()
     p.prepareToPlay (48000.0, 512);
     auto& pm = p.getPresetManager();
     auto& um = p.getUndoManager();
+
+    std::puts ("Older sessions");
+    {
+        ResonanceVerbProcessor old;
+        juce::MemoryBlock state;
+        old.getStateInformation (state);
+        auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+        auto* params = xml->getChildByName ("ResonanceVerb");
+        for (auto* e = params->getFirstChildElement(); e != nullptr;)
+        {
+            auto* next = e->getNextElement();
+            if (juce::StringArray ("strSet", "prepared", "bow").contains (e->getStringAttribute ("id"))) params->removeChildElement (e, true);
+            e = next;
+        }
+        juce::AudioProcessor::copyXmlToBinary (*xml, state);
+        ResonanceVerbProcessor fresh;
+        fresh.apvts.getParameter ("bow")->setValueNotifyingHost (0.8f);
+        fresh.apvts.getParameter ("strSet")->setValueNotifyingHost (1.0f);
+        fresh.setStateInformation (state.getData(), (int) state.getSize());
+        check (fresh.apvts.getRawParameterValue ("bow")->load() == 0.0f && fresh.apvts.getRawParameterValue ("strSet")->load() == 0.0f,
+               "Parameters missing from an older session get their defaults", "");
+    }
 
     std::puts ("Factory presets");
     {
@@ -176,6 +200,216 @@ int main()
         check (p.getCcForParameter (decayIndex) == 21, "Channel-mode CCs (120-127) are not learnable");
     }
 
+    std::puts ("Tuning");
+    {
+        ResonanceVerbProcessor a;
+        isolate (a, dir);
+        a.prepareToPlay (48000.0, 512);
+        check (a.noteTuning.setScale (NoteTuning::getEqualScale (19), "19 equal steps").isEmpty(), "Scala scale loads");
+        // Ring the string of MIDI note 70: one step above A in 19 equal steps is not B flat
+        gestureSet (a, "mix", 1.0f); gestureSet (a, "blur", 0.0f); gestureSet (a, "unison", 0.0f); gestureSet (a, "inharm", 0.0f);
+        auto frequency = [] (ResonanceVerbProcessor& q)
+        {
+            juce::Random rng (2);
+            std::vector<float> out;
+            for (int b = 0; b < 200; ++b)
+            {
+                juce::AudioBuffer<float> buffer (2, 512);
+                for (int ch = 0; ch < 2; ++ch) for (int i = 0; i < 512; ++i) buffer.setSample (ch, i, b < 40 ? 0.2f * (rng.nextFloat() - 0.5f) : 0.0f);
+                juce::MidiBuffer midi;
+                if (b == 0) midi.addEvent (juce::MidiMessage::noteOn (1, 70, 1.0f), 0);
+                q.processBlock (buffer, midi);
+                if (b >= 60) out.insert (out.end(), buffer.getReadPointer (0), buffer.getReadPointer (0) + 512);
+            }
+            double best = 0, found = 0;
+            for (double f = 430; f < 480; f += 0.25)
+            {
+                double re = 0, im = 0;
+                for (size_t i = 0; i < out.size(); ++i) { re += out[i] * std::cos (6.283185307 * f * (double) i / 48000.0); im += out[i] * std::sin (6.283185307 * f * (double) i / 48000.0); }
+                if (re * re + im * im > best) { best = re * re + im * im; found = f; }
+            }
+            return found;
+        };
+        const double expected = 440.0 * std::exp2 (1.0 / 19.0), got = frequency (a);
+        check (std::abs (got - expected) < 0.6, "Strings ring at the scale's pitch",
+               juce::String (got, 2) + " Hz, expected " + juce::String (expected, 2));
+        juce::MemoryBlock state;
+        a.getStateInformation (state);
+        ResonanceVerbProcessor b;
+        isolate (b, dir);
+        b.setStateInformation (state.getData(), (int) state.getSize());
+        b.noteTuning.update();   // normally done by processBlock
+        check (b.noteTuning.getName() == "19 equal steps" && std::abs (b.noteTuning.getFrequency (70.0f) - expected) < 0.01, "Scale restored with the session");
+    }
+
+    std::puts ("Decay curve");
+    {
+        ResonanceVerbProcessor c;
+        isolate (c, dir);
+        juce::MidiKeyboardState keys;
+        std::unique_ptr<juce::AudioProcessorEditor> window (c.createEditor());
+        rvui::DecayCurve* curve = nullptr;
+        for (auto* child : window->getChildren())
+            if (auto* d = dynamic_cast<rvui::DecayCurve*> (child)) curve = d;
+        check (curve != nullptr && curve->getHeight() >= 36, "It is in the window");
+        const auto at = [&] (int i) { return real (c, ("decay" + juce::String (i)).toRawUTF8()); };
+        const auto flat = [&] { bool f = true; for (int i = 1; i <= 5; ++i) f &= std::abs (at (i) - 1.0f) < 1e-4f; return f; };
+        const auto mouse = [&] (float x, float y)
+        {
+            const auto now = juce::Time::getCurrentTime();
+            return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), { x, y }, juce::ModifierKeys::leftButtonModifier, 1, 0, 0, 0, 0, curve, curve, now, { x, y }, now, 1, true);
+        };
+        const float w = (float) curve->getWidth(), h = (float) curve->getHeight();
+        curve->mouseDown (mouse (0, 4));
+        curve->mouseDrag (mouse (w, h - 4));   // one quick stroke from long to short
+        curve->mouseUp (mouse (w, h - 4));
+        check (at (1) > 5 && at (1) > at (2) && at (2) > at (3) && at (3) > at (4) && at (4) > at (5) && at (5) < 0.2f, "A quick stroke sets every point it passes",
+               juce::String (at (1), 2) + " " + juce::String (at (2), 2) + " " + juce::String (at (3), 2) + " " + juce::String (at (4), 2) + " " + juce::String (at (5), 2));
+        c.getUndoManager().undo();
+        check (flat() && ! c.getUndoManager().canUndo(), "One stroke is one undo step");
+        c.getUndoManager().redo();
+        curve->mouseDoubleClick (mouse (10, 10));
+        check (flat(), "A double-click makes it flat");
+        c.getUndoManager().undo();
+        check (at (1) > 5 && at (5) < 0.2f, "and undo brings it back");
+        c.getPresetManager().loadFactory (2);
+        check (flat(), "Factory presets have a flat curve");
+        window.reset();
+    }
+
+    std::puts ("Chord lane");
+    {
+        struct Song : juce::AudioPlayHead
+        {
+            double beats = 0.0;
+            bool playing = true;
+            juce::Optional<PositionInfo> getPosition() const override
+            {
+                PositionInfo info;
+                info.setPpqPosition (beats);
+                info.setBpm (120.0);
+                info.setTimeSignature (TimeSignature { 3, 4 });
+                info.setIsPlaying (playing);
+                return info;
+            }
+        };
+        // Plays from a place in the song, 120 bpm in 3/4, and returns the sound
+        const auto play = [&] (ResonanceVerbProcessor& c, Song& song, int blockSize, int length)
+        {
+            juce::AudioBuffer<float> all (2, length);
+            juce::MidiBuffer midi;
+            for (int pos = 0; pos < length; pos += blockSize)
+            {
+                juce::AudioBuffer<float> block (2, blockSize);
+                const int first = juce::roundToInt (song.beats * 24000.0);   // noise that belongs to the place in the song
+                for (int i = 0; i < blockSize; ++i)
+                    for (int ch = 0; ch < 2; ++ch) block.setSample (ch, i, juce::Random (first + i).nextFloat() * 0.2f);
+                c.processBlock (block, midi);
+                for (int ch = 0; ch < 2; ++ch) all.copyFrom (ch, pos, block, ch, 0, blockSize);
+                if (song.playing) song.beats += blockSize * 2.0 / 48000.0;
+            }
+            return all;
+        };
+        const auto openClasses = [] (const ResonanceVerbProcessor& c)
+        {
+            int mask = 0;
+            for (int n = 0; n < 128; ++n) if (c.isStringOpen (n)) mask |= 1 << (n % 12);
+            return mask;
+        };
+        const auto chord = [] (std::initializer_list<int> notes) { int m = 0; for (int n : notes) m |= 1 << n; return m; };
+        const auto start = [&] (ResonanceVerbProcessor& c, Song& song)
+        {
+            isolate (c, dir);
+            c.setPlayHead (&song);
+            c.setRateAndBufferSizeDetails (48000.0, 480);
+            c.prepareToPlay (48000.0, 480);
+        };
+        Song song;
+        ResonanceVerbProcessor c;
+        start (c, song);
+        play (c, song, 480, 4800);
+        check (openClasses (c) == 0 && c.getLaneStep() == -1, "Off: no strings");
+        gestureSet (c, "laneOn", 1.0f);
+        song.beats = 0.1;
+        play (c, song, 480, 480);
+        const bool first = openClasses (c) == chord ({ 0, 4, 7 }) && c.getLaneStep() == 0;
+        song.beats = 3.1;   // the second bar in 3/4
+        play (c, song, 480, 480);
+        const bool second = openClasses (c) == chord ({ 9, 0, 4 }) && c.getLaneStep() == 1;
+        song.beats = 12.1;  // four chords later it starts again
+        play (c, song, 480, 480);
+        check (first && second && openClasses (c) == chord ({ 0, 4, 7 }), "C, then A minor in the second bar, and round again");
+        gestureSet (c, "lane2", (float) ChordLane::kKeep);
+        gestureSet (c, "lane3", (float) ChordLane::kNone);
+        song.beats = 3.1;
+        play (c, song, 480, 480);
+        const bool kept = openClasses (c) == chord ({ 0, 4, 7 });
+        song.beats = 6.1;
+        play (c, song, 480, 480);
+        check (kept && openClasses (c) == 0, "Keep stays on the chord, None closes the strings");
+        song.playing = false;
+        song.beats = 9.5;
+        play (c, song, 480, 9600);
+        check (openClasses (c) == chord ({ 7, 11, 2 }) && c.getLaneStep() == 3, "Stopped: the chord at that place");
+        const auto stepText = c.apvts.getParameter ("lane2")->getText (c.apvts.getParameter ("lane2")->convertTo0to1 ((float) ChordLane::choiceFor (6, 1)), 20);
+        check (stepText == "F#m", "Chord names", stepText);
+
+        // The change comes in the middle of a block, on its sample: as if the host had split the block there
+        const auto render = [&] (std::vector<int> blocks)
+        {
+            Song at;
+            at.beats = 2.9;   // 2400 samples before the second bar
+            ResonanceVerbProcessor d;
+            start (d, at);
+            gestureSet (d, "laneOn", 1.0f);
+            std::vector<float> sound;
+            for (const int size : blocks)
+            {
+                const auto part = play (d, at, size, size);
+                sound.insert (sound.end(), part.getReadPointer (0), part.getReadPointer (0) + size);
+            }
+            return sound;
+        };
+        const auto inside = render ({ 256, 256, 256, 256, 256, 256, 256, 256, 480, 480, 480 });
+        check (inside == render ({ 256, 256, 256, 256, 256, 256, 256, 256, 352, 128, 480, 480 }), "The chord changes on its exact sample");
+        check (inside != render ({ 256, 256, 256, 256, 256, 256, 256, 256, 300, 180, 480, 480 }), "and splitting it anywhere else sounds different");
+    }
+
+    std::puts ("Reverb-only output");
+    {
+        ResonanceVerbProcessor c;
+        isolate (c, dir);
+        auto layout = c.getBusesLayout();
+        check (layout.outputBuses.size() == 2 && layout.outputBuses[1].isDisabled(), "Off until the host asks for it");
+        layout.outputBuses.getReference (1) = juce::AudioChannelSet::stereo();
+        layout.inputBuses.getReference (1) = juce::AudioChannelSet::stereo();
+        check (c.setBusesLayout (layout), "The host can switch it on, with the sidechain too");
+        c.setRateAndBufferSizeDetails (48000.0, 256);
+        c.prepareToPlay (48000.0, 256);
+        gestureSet (c, "mode", 2.0f);
+        gestureSet (c, "mix", 0.25f);
+        juce::AudioBuffer<float> block (4, 256);
+        juce::MidiBuffer midi;
+        juce::Random noise (9);
+        float worst = 0.0f, loudest = 0.0f;
+        for (int b = 0; b < 200; ++b)
+        {
+            block.clear();
+            float dry[2][256];
+            for (int ch = 0; ch < 2; ++ch) for (int i = 0; i < 256; ++i) block.setSample (ch, i, dry[ch][i] = noise.nextFloat() * 0.2f - 0.1f);
+            c.processBlock (block, midi);
+            if (b < 50) continue;   // the mix glides to its value
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < 256; ++i)
+                {
+                    const float wet = block.getSample (2 + ch, i);
+                    worst = juce::jmax (worst, std::abs (block.getSample (ch, i) - (0.75f * dry[ch][i] + 0.25f * wet)));
+                    loudest = juce::jmax (loudest, std::abs (wet));
+                }
+        }
+        check (worst < 1.0e-4f && loudest > 0.01f, "It is the reverb without the dry sound, whatever Dry/Wet says", juce::String (worst, 6));
+    }
+
     std::puts ("Session state");
     {
         juce::MemoryBlock state;
@@ -193,6 +427,14 @@ int main()
                restored.getPresetManager().getCurrent().name);
         check (! restored.getUndoManager().canUndo(), "Restored session starts with a clean undo history");
 
+        for (auto* q : restored.getParameters())
+            if (dynamic_cast<juce::AudioParameterBool*> (q) != nullptr) q->setValueNotifyingHost (q->getValue() > 0.5f ? 0.647f : 0.353f);
+        restored.setStateInformation (state.getData(), (int) state.getSize());
+        same = true;
+        for (int i = 0; i < p.getParameters().size(); ++i)
+            same &= std::abs (p.getParameters()[i]->getValue() - restored.getParameters()[i]->getValue()) < 1e-6f;
+        check (same, "Switches that a host left halfway are restored too");
+
         // CLAP hosts set values during processing without notifying parameter listeners;
         // the saved state must still contain them, and re-saving must be byte-identical.
         {
@@ -200,7 +442,7 @@ int main()
             isolate (a, dir);
             juce::Random rng (7);
             std::vector<float> set;
-            for (auto* prm : a.getParameters()) { const float v = rng.nextFloat(); prm->setValue (v); set.push_back (prm->getValue()); }
+            for (auto* prm : a.getParameters()) { const float v = prm->isBoolean() ? (float) rng.nextInt (2) : rng.nextFloat(); prm->setValue (v); set.push_back (prm->getValue()); }
             juce::MemoryBlock sa;
             a.getStateInformation (sa);
             ResonanceVerbProcessor b;
@@ -224,6 +466,8 @@ int main()
         legacy.setStateInformation (v1.getData(), (int) v1.getSize());
         check (std::abs (real (legacy, "decay") - 5.0f) < 0.01f, "Version-1 session state still loads");
     }
+
+    check (testABCompare<ResonanceVerbProcessor>() == 0, "A and B are two separate versions of the sound");
 
     proc.reset();
     dir.deleteRecursively();   // our own temp folder

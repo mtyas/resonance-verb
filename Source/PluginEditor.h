@@ -2,6 +2,7 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include "TuningButton.h"
 
 namespace rvui
 {
@@ -41,6 +42,59 @@ private:
     ResonanceVerbProcessor& proc;
 };
 
+/** Under the keyboard, and as wide: draw how long the strings of each register ring */
+class DecayCurve final : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
+{
+public:
+    DecayCurve (ResonanceVerbProcessor&, juce::MidiKeyboardComponent&);
+    ~DecayCurve() override;
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+
+private:
+    void timerCallback() override;
+    float xOf (int point) const;
+    int nearestPoint (float x) const;
+    void setFrom (juce::Point<float>);
+    void release();
+    rv::ResonatorSettings current() const;
+
+    ResonanceVerbProcessor& proc;
+    juce::MidiKeyboardComponent& keyboard;
+    std::array<juce::RangedAudioParameter*, rv::ResonatorSettings::kDecayPoints> params {};
+    std::array<bool, rv::ResonatorSettings::kDecayPoints> held {};
+    std::array<float, rv::ResonatorSettings::kDecayPoints> shown {};
+    juce::Point<float> last;
+    int hover = -1;
+};
+
+/** A row of chords that the strings follow in time with the song */
+class ChordLaneStrip final : public juce::Component, private juce::Timer
+{
+public:
+    explicit ChordLaneStrip (ResonanceVerbProcessor&);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void showMenu (int step);
+    void setStep (int step, int choice);
+
+private:
+    void timerCallback() override;
+
+    ResonanceVerbProcessor& proc;
+    juce::TextButton onButton { "Chords" };
+    juce::ComboBox lengthBox, countBox;
+    std::array<juce::TextButton, ChordLane::kSteps> steps;
+    juce::AudioProcessorValueTreeState::ButtonAttachment onAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> lengthAtt, countAtt;
+    int playing = -1;
+};
+
 /** Sits over a control in MIDI Learn mode: click to learn, right-click to clear. */
 class LearnOverlay final : public juce::Component
 {
@@ -66,6 +120,8 @@ public:
     void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     void setLearnMode (bool);
+    /** Adds a component that is not a parameter after the last control */
+    void addExtra (std::unique_ptr<juce::Component>, const juce::String& label, int span);
 
 private:
     struct Control
@@ -115,19 +171,23 @@ private:
     juce::TooltipWindow tooltips { this, 600 };
 
     juce::TextButton undoButton { "Undo" }, redoButton { "Redo" };
+    ABButton abButton { proc.getABCompare() };
     juce::TextButton prevButton { "<" }, nextButton { ">" }, presetButton, saveButton { "Save" };
     juce::TextButton midiButton { "MIDI" };
     juce::TextButton freezeButton { "FREEZE" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> freezeAtt;
     std::unique_ptr<rvui::LearnOverlay> freezeOverlay;
     rvui::StringKeyboard keyboard;
+    rvui::DecayCurve decayCurve { proc, keyboard };
+    rvui::ChordLaneStrip chordLane { proc };
     std::vector<std::unique_ptr<rvui::Panel>> panels;
     std::unique_ptr<rvui::PresetBrowser> browser;
 
     juce::Rectangle<int> meterArea, panelArea;
     bool learnMode = false;
     int lastMapVersion = -1, lastLearnTarget = -2;
-    juce::String lastPresetText;
+    juce::String lastPresetText, lastChordText;
+    TuningButton* tuningButton = nullptr;   // owned by the Tuning panel
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ResonanceVerbEditor)
 };

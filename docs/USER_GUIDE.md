@@ -33,6 +33,34 @@ amber glow shows how strongly it is ringing. You can also click the keys to open
 Scale mode includes 22 scales and chords, from *Chromatic (all strings)* to *Open Fifths*. At most 56 strings
 stay open in Scale mode, which leaves room for MIDI notes and ringing tails.
 
+### Follow: strings that open by themselves
+
+Set **Input › Follow** to *Chord* and the plugin listens to the input, works out which chord is playing and opens its
+strings between **Low** and **High**. The chord's name appears under the title. It knows major, minor, 7, maj7, m7,
+sus2, sus4 and diminished chords. *Notes* opens every strong note instead, which suits single lines and unusual
+harmony. The two *(Sidechain)* choices listen to the sidechain: send your keyboard part there and the vocal on the
+main input rings in key.
+
+Follow works on top of any **Mode**, so held keys still add strings. **Follow Time** is how long a new chord must last
+before the strings change: short for fast changes, longer to ignore passing notes. When the input goes quiet or has no
+clear pitch, such as drums, the last strings stay open.
+
+### Chord lane: strings that follow the song
+
+The strip above the panels holds up to eight chords. Switch **Chords** on and each one opens its strings, between
+**Low** and **High**, for as long as the first menu says (1 beat to 4 bars); the second menu sets how many there are
+before the lane starts again. Click a chord to change it: *Keep* stays on the chord before it, *None* closes the
+strings. The line under a chord shows where the song is. While the song is stopped, the chord at its position stays
+open, so you can hear it.
+
+The lane works on top of any **Mode** and with Follow, and every chord can be automated.
+
+### Reverb Only: the reverb on its own channel
+
+The plugin has a second stereo output, **Reverb Only**, that carries the finished reverb without the dry sound,
+whatever **Dry/Wet** says. It is off until you switch it on in your DAW (the way you would for a multi-output
+instrument). The main output does not change.
+
 ## Pedal, Freeze and the sidechain
 
 - **Pedal** (and MIDI **CC64**) is continuous, like a real sustain pedal. Below about 20 % the dampers grip
@@ -51,7 +79,8 @@ stay open in Scale mode, which leaves room for MIDI notes and ringing tails.
 |---|---|---|
 | Mode | MIDI / MIDI Latch / Scale (MIDI) | How strings are opened (see above) |
 | Scale, Root | 22 scales, C–B (Major, C) | Scale mode's pitch set |
-| Low, High | A0–C8 (C2, C6) | Scale mode's range |
+| Low, High | A0–C8 (C2, C6) | The range for Scale mode and Follow |
+| Chords (the strip above the panels) | Off / On (Off) | Opens the strings of up to 8 chords in time with the song (see above) |
 | Pedal | 0–100 % (0) | Continuous sustain pedal / half-pedal |
 | Freeze (header) | Off / On | Hold everything that's ringing |
 
@@ -63,12 +92,15 @@ stay open in Scale mode, which leaves room for MIDI notes and ringing tails.
 | Drive | 0–24 dB (0) | Asymmetric saturation adds harmonics, so more strings get excited |
 | Excite | −24…+24 dB (0) | How hard the input drives the strings |
 | Source | Main / Sidechain / Both (Main) | What drives the strings |
+| Follow | Off / Chord / Notes, from the input or the sidechain (Off) | Opens the strings of what it hears |
+| Follow Time | 0.02–2 s (0.15) | How long a change must last before the strings follow |
 | Pre-Delay (Space & Tone) | 0–250 ms (0) | Delays the strings' response; the dry signal is unaffected |
 
 ### Strings
 | Control | Range (default) | What it does |
 |---|---|---|
 | Decay | 0.5–30 s (8) | Ring time (T60) of an open string around middle C; lower strings ring longer |
+| Decay by register (the strip under the keyboard) | 0.1–10× (1) | Draw how long each part of the keyboard rings, compared with Decay: a long bass under a dry treble, or the reverse. The five points sit under C1, F♯2, C4, F♯5 and C7 and can be automated. Double-click to make it flat |
 | Damper | 0.03–2 s (0.2) | How quickly a string dies when its damper falls |
 | HF Damp | 0–100 % (35) | How much faster the upper partials decay |
 | Bright | 0–100 % (50) | Balance of upper vs. lower partials |
@@ -86,6 +118,9 @@ stay open in Scale mode, which leaves room for MIDI notes and ringing tails.
 | Body | 0–100 % (30) | Soundboard colouration of the strings |
 | Body Size | 0–100 % (50) | Upright (small, higher modes) ↔ concert grand (large, lower modes) |
 | Bleed | 0–100 % (0) | The input rings the soundboard directly, as if every damper were down |
+| String Set | Grand Piano, Harp, Sitar Strings, Dulcimer, Vibraphone, Chime Bars (Grand Piano) | What is waiting to ring. The other controls work on every set; the bars have a few modes of their own instead of a string's overtones |
+| Prepared | 0–100 % (0) | Rubber, bolts and screws between the strings. Every note has its own object in its own place: some go dull, some turn into gongs, a few hardly change |
+| E-Bow | 0–100 % (0) | Keeps every open string sounding at this level once the input has set it going. Closing the string (damper, key or chord change) stops it |
 
 ### Tuning
 | Control | Range (default) | What it does |
@@ -94,6 +129,7 @@ stay open in Scale mode, which leaves room for MIDI notes and ringing tails.
 | Stretch | 0–100 % (50) | Piano-style octave stretch (up to ±30 ct at the extremes) |
 | Bend | 0–24 st (2) | Pitch-bend range; all strings bend together, glitch-free |
 | Temperament, Temp. Root | Equal, Just, Pythagorean, ¼-comma Meantone, Werckmeister III | Historical tunings, anchored at A4 |
+| Scale (button) | Standard | Built-in scales, equal divisions, Scala files (`.scl`, `.kbm`) and MTS-ESP. While one is in use it replaces A4, Stretch and Temperament. Saved with the session, not with presets |
 
 ### Blur
 | Control | Range (default) | What it does |
@@ -140,6 +176,8 @@ Factory presets are also offered to your host as programs.
 menu change and preset load is one step; the history keeps the last 200. Host automation and MIDI-controller
 movements are deliberately *not* recorded, so playing doesn't flood the history.
 
+**A B** keeps two versions of the sound to compare: click to switch, right-click to copy the one you hear to the other. B starts as a copy of A. MIDI assignments stay as they are, Undo starts afresh after a switch, and only the version you hear is saved with the project.
+
 ## MIDI learn
 
 1. Click **MIDI** › **MIDI Learn mode**. Every control gets an overlay.
@@ -169,6 +207,7 @@ No MIDI at all? Use **Scale** mode, or click the on-screen keyboard.
 - **Vocals**: *MIDI Latch* with the song's chords, Pre-Delay 20–40 ms, Duck 30–40 %.
 - **Pads from anything**: a long Decay, Blur Amount 80 %+, Tail 5 s+, then **Freeze**.
 - **Real piano realism**: Unison 3, Detune 1–2 ct, Halo 30–50 %, Double Decay 50–70 %, Body 30 %.
+- **Drones**: Scale mode or Latch with a few strings, **E-Bow** around 50 %. The input decides which strings wake up first.
 - More open strings means more energy. If big clusters get loud, lower **Excite** or raise the compressor ratio.
 
 ## Troubleshooting

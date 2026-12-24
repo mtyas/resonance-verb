@@ -26,24 +26,31 @@ soundboard, and strings that pass energy to one another through the bridge.
   click-free modal resonators. They're vectorised with SSE2/NEON, so 48 notes use about 6 % of one CPU core.
 - Real piano physics: stiff-string inharmonicity `fₙ = n·f₀·√(1+Bn²)`, frequency-dependent damping,
   Weinreich double decay, octave stretch, and bridge coupling between strings ("Halo").
+- Six **string sets**: grand piano, harp, sitar strings, dulcimer, vibraphone and chime bars.
+- **Prepared** strings (rubber, bolts, screws) and an **E-Bow** that keeps open strings singing.
 - Soundboard body, plus "Bleed": the muffled ring of a piano with every damper down.
 
 **Playing the strings**
 - **MIDI**: hold notes to lift dampers. **Latch**: play a chord once and it stays open. **Scale**: pick a key and
   scale (22 scales and chords), no MIDI needed.
+- **Follow**: the plugin listens to the input or the sidechain, recognises the chord or the notes, and opens the
+  matching strings. No MIDI, no key to choose.
+- **Chord lane**: up to eight chords that open their strings in time with the song.
 - Velocity, pitch bend, continuous **half-pedal** (CC64 or an automatable Pedal control) and **Freeze**.
 - A **sidechain** input can play the strings while the main input passes through dry.
-- Tuning: A4 reference, Equal / Just / Pythagorean / ¼-comma Meantone / Werckmeister III, and octave stretch.
+- Tuning: A4 reference, Equal / Just / Pythagorean / ¼-comma Meantone / Werckmeister III, and octave stretch; or
+  any **Scala** scale (`.scl`, `.kbm`) or **MTS-ESP**.
 
 **Sound shaping and mixing**
 - Input high/low-pass and drive; **Blur** (modulated allpass diffusion and a short diffuse tail).
 - Wet low cut and tilt, a compressor with makeup gain, **ducking** under the dry signal, pre-delay, and stereo
   width with the bass on the left and the treble on the right, like a real keyboard.
+- A second output, **Reverb Only**, for the reverb on its own mixer channel.
 - Zero latency throughout.
 
 **Workflow**
 - **Undo / redo** for every edit and preset load (⌘Z / ⇧⌘Z, Ctrl+Z / Ctrl+Y).
-- **Preset browser** with 17 factory presets, user presets, categories, search, favourites, import and Show Folder.
+- **Preset browser** with 22 factory presets, user presets, categories, search, favourites, import and Show Folder.
 - **MIDI learn on every control**, with mappings saved in your session and an optional default mapping.
 - An 88-key display showing which strings are open and how hard each one is ringing.
 

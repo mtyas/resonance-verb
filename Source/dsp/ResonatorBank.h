@@ -36,6 +36,7 @@
 #pragma once
 
 #include "SimdVec.h"
+#include "StringSets.h"
 #include "Tuning.h"
 
 #include <algorithm>
@@ -58,6 +59,22 @@ struct ResonatorSettings
     int   maxUnison      = 3;      // 1..3 strings per note
     float doubleDecay    = 0.5f;   // 0..1 prompt/aftersound split of unison strings
     float halo           = 0.3f;   // 0..1 string-to-string (bridge) coupling
+    int   stringSet      = 0;      // index into stringSets()
+    float prepared       = 0.0f;   // 0..1 rubber, bolts and screws between the strings
+    float bow            = 0.0f;   // 0..1 E-bow: keeps open strings sounding at this level once something has started them
+
+    // How much longer or shorter each register rings: times decaySeconds, at these notes, in between by interpolation
+    static constexpr int kDecayPoints = 5;
+    static constexpr float decayPointNote (int i) noexcept { return 24.0f + 18.0f * (float) i; }   // C1, F#2, C4, F#5, C7
+    std::array<float, kDecayPoints> decayCurve { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+
+    float decayFactor (float note) const noexcept
+    {
+        const float at = std::clamp ((note - decayPointNote (0)) / 18.0f, 0.0f, (float) (kDecayPoints - 1));
+        const int i = std::min ((int) at, kDecayPoints - 2);
+        const float a = std::max (0.01f, decayCurve[(size_t) i]), b = std::max (0.01f, decayCurve[(size_t) i + 1]);
+        return a == b ? a : a * std::pow (b / a, at - (float) i);
+    }
 
     bool operator== (const ResonatorSettings& o) const noexcept
     {
@@ -65,7 +82,9 @@ struct ResonatorSettings
             && hfDamping == o.hfDamping && inharmonicity == o.inharmonicity
             && unisonDetune == o.unisonDetune && brightness == o.brightness
             && velocitySens == o.velocitySens && spread == o.spread && maxUnison == o.maxUnison
-            && doubleDecay == o.doubleDecay && halo == o.halo;
+            && doubleDecay == o.doubleDecay && halo == o.halo
+            && stringSet == o.stringSet && prepared == o.prepared && bow == o.bow
+            && decayCurve == o.decayCurve;
     }
     bool operator!= (const ResonatorSettings& o) const noexcept { return ! (*this == o); }
 };
@@ -75,6 +94,7 @@ class ResonatorBank
 public:
     static constexpr int kLanes     = 48;  // per voice; divisible by 1, 2, 3 strings and by 4 (and 8 for AVX)
     static constexpr int kMaxVoices = 64;  // held notes + ringing tails (Scale mode can hold ~50)
+    static constexpr int kBowLanes  = 9;   // three partials of up to three strings
     static constexpr int kSubBlock  = 64;  // coefficient / housekeeping granularity
 
     // ---------------------------------------------------------------- setup
@@ -242,6 +262,7 @@ public:
             {
                 if (! v.active) continue;
                 if (v.coefDirty) updateCoefficients (v);
+                if (settings.bow > 0.0f && v.keyDown && ! frozen) applyBow (v, open);
                 // Sympathetic path while Halo is on, or while old sympathetic ringing remains
                 // (so turning Halo down lets it decay instead of cutting it off).
                 if (haloOn || v.symEnergy > 0.0f)
@@ -287,9 +308,10 @@ public:
         return std::pow (10.0f, log10B);
     }
 
-    static int stringsForNote (int note, int maxUnison) noexcept
+    static int stringsForNote (int note, int maxUnison, int set = 0) noexcept
     {
-        const int ns = note < 34 ? 1 : (note < 48 ? 2 : 3);
+        const int fixed = stringSet (set).strings;
+        const int ns = fixed > 0 ? fixed : note < 34 ? 1 : (note < 48 ? 2 : 3);
         return std::min (ns, maxUnison);
     }
 
@@ -306,6 +328,7 @@ private:
         float sigHeld[kLanes], sigDamp[kLanes];
         float weight[kLanes], pan[kLanes];
         float re2[kLanes], im2[kLanes];    // sympathetic (halo-driven) states
+        float cosW[kBowLanes], sinW[kBowLanes];  // of the lanes the E-bow drives
         float ownPrev[kSubBlock];          // this voice's direct mono output, previous sub-block (halo)
 
         int   numChunks = 0;
@@ -347,16 +370,17 @@ private:
     {
         const auto& s = settings;
         const int note = v.note;
-        const int ns   = stringsForNote (note, s.maxUnison);
-        const int pps  = kLanes / ns;
+        const auto& set = stringSet (s.stringSet);
+        const int ns   = stringsForNote (note, s.maxUnison, s.stringSet);
+        const int pps  = set.numRatios > 0 ? set.numRatios : kLanes / ns;
         const float f0 = (float) tuning.frequency (note);
-        const float B  = inharmonicityB (note) * s.inharmonicity;
+        const float B  = inharmonicityB (note) * s.inharmonicity * set.inharmonicity;
 
-        const float t60      = std::clamp (s.decaySeconds * std::exp2 (-(float) (note - 60) / 36.0f), 0.05f, 60.0f);
+        const float t60      = std::clamp (s.decaySeconds * s.decayFactor ((float) note) * set.decay * std::exp2 (-(float) (note - 60) / set.halving), 0.05f, 60.0f);
         const float sigma0   = 6.9078f / t60;                                // ln(1000)/T60
         const float sigmaRel = 6.9078f / std::max (0.01f, s.releaseSeconds);
-        const float tilt     = 1.6f * (1.0f - s.brightness);
-        const float norm     = 1.0f / std::sqrt ((float) ns);
+        const float tilt     = 1.6f * (1.0f - s.brightness) + set.tilt;
+        const float norm     = set.gain / std::sqrt ((float) ns);
         const float notePan  = std::clamp (s.spread * ((float) note - 64.5f) / 43.5f, -1.0f, 1.0f);
         const float maxF     = std::min (0.45f * sr, 20000.0f);
 
@@ -364,16 +388,17 @@ private:
         for (int n = 1; n <= pps; ++n)
         {
             const float nf = (float) n;
-            const float stiff = std::sqrt (1.0f + B * nf * nf);
+            const float ratio = set.numRatios > 0 ? set.ratios[(size_t) (n - 1)] : nf * std::sqrt (1.0f + B * nf * nf);
+            const auto object = prepare (note, nf, s.prepared);
             for (int st = 0; st < ns; ++st, ++lane)
             {
                 float cents = 0.0f;
                 if (ns > 1)
                 {
                     const float pos = (float) st - 0.5f * (float) (ns - 1);  // -1,0,1 or -.5,.5
-                    cents = s.unisonDetune * (pos + 0.25f * hashJitter (note, st));
+                    cents = s.unisonDetune * set.detune * (pos + 0.25f * hashJitter (note, st));
                 }
-                const float fn = nf * f0 * std::exp2 (cents / 1200.0f) * stiff;
+                const float fn = f0 * std::exp2 (cents / 1200.0f) * ratio * object.pitch;
 
                 if (fn >= maxF)
                 {
@@ -393,9 +418,9 @@ private:
                     else         { decayMul = 1.0f - 0.4f * dd; couplingMul = 1.0f - 0.5f * dd; }
                 }
                 v.freq[lane]    = fn;
-                v.sigHeld[lane] = (sigma0 + s.hfDamping * 3.0f * khz * khz) * decayMul;
+                v.sigHeld[lane] = (sigma0 + s.hfDamping * set.hfDamping * 3.0f * khz * khz) * decayMul * object.loss;
                 v.sigDamp[lane] = v.sigHeld[lane] + sigmaRel * (1.0f + 0.5f * khz);
-                v.weight[lane]  = std::pow (nf, -tilt) * norm * couplingMul;
+                v.weight[lane]  = std::pow (nf, -tilt) * norm * couplingMul * (n % 2 == 0 ? set.even : 1.0f);
                 const float strPan = ns > 1 ? 0.12f * s.spread * ((float) st - 0.5f * (float) (ns - 1)) : 0.0f;
                 v.pan[lane]     = std::clamp (notePan + strPan, -1.0f, 1.0f);
             }
@@ -434,8 +459,10 @@ private:
             }
             const float r  = std::exp (-sigma * invSr);
             const float rH = std::exp (-v.sigHeld[l] * invSr);
-            v.cr[l] = r * std::cos (w);
-            v.ci[l] = r * std::sin (w);
+            const float c = std::cos (w), s = std::sin (w);
+            v.cr[l] = r * c;
+            v.ci[l] = r * s;
+            if (l < kBowLanes) { v.cosW[l] = c; v.sinW[l] = s; }
             // Coupling normalised between "unit peak gain" (1-r) and "unit noise power" sqrt(1-r^2):
             // keeps both tonal and broadband excitation in a sane range across decay settings.
             // A damper on the string also decouples it from the soundboard: key-up strings take
@@ -448,6 +475,38 @@ private:
             v.pr[l] = std::sin (ang);
         }
         v.coefDirty = false;
+    }
+
+    /** What an object between the strings does to one partial. It sits at a place of its own on every note's
+        strings, and only the partials that move at that place notice it. */
+    struct Prepared { float pitch = 1.0f, loss = 1.0f; };
+    static Prepared prepare (int note, float partial, float amount) noexcept
+    {
+        if (amount <= 0.0f) return {};
+        const float place = 0.18f + 0.12f * hashJitter (note, 7);                     // 0.06..0.3 of the length
+        const float motion = std::sin (3.14159265f * partial * place) * std::sin (3.14159265f * partial * place);
+        const float kind = hashJitter (note, 11);
+        if (kind < -0.3f) return { 1.0f, 1.0f + 30.0f * amount * motion };                                       // rubber: mutes
+        if (kind < 0.4f)  return { 1.0f / std::sqrt (1.0f + 1.2f * amount * motion), 1.0f + 2.0f * amount * motion };  // bolt: its mass pulls partials down
+        return { 1.0f + 0.4f * amount * motion / partial, 1.0f + amount * motion };                              // screw: a stiff spot pushes them up
+    }
+
+    /** E-bow. The lowest partials lose or gain energy until they swing at the level the bow asks for: the farther
+        below it, the faster they grow. It never damps a string more than the string damps itself. */
+    void applyBow (Voice& v, int openStrings) noexcept
+    {
+        const int ns = stringsForNote (v.note, settings.maxUnison, settings.stringSet);
+        const float target = kBowLevel * settings.bow / std::sqrt ((float) ns * std::max (1.0f, 0.25f * (float) openStrings));
+        for (int l = 0; l < std::min (3 * ns, kBowLanes); ++l)
+        {
+            if (v.freq[l] <= 0.0f || v.b[l] == 0.0f) continue;
+            const float goal = target / (float) (1 + 2 * (l / ns));
+            const float swing = std::sqrt (v.re[l] * v.re[l] + v.im[l] * v.im[l]) + std::sqrt (v.re2[l] * v.re2[l] + v.im2[l] * v.im2[l]);
+            const float sigma = std::min (v.sigHeld[l], kBowRate * (swing / goal - 1.0f));
+            const float r = 1.0f - sigma * invSr;
+            v.cr[l] = r * v.cosW[l];
+            v.ci[l] = r * v.sinW[l];
+        }
     }
 
     template <bool TrackOwn>
@@ -574,6 +633,8 @@ private:
             if (v.active) buildLayout (v);
     }
 
+    static constexpr float kBowLevel = 0.12f;   // swing of a single bowed string's fundamental at 100 %
+    static constexpr float kBowRate  = 6.0f;    // 1/s: a weak vibration grows by about 50 dB a second
     static constexpr float kExciteScale = 4.0f;
     // Coupling scale at Halo = 1. Exactly coincident partials would make this a pair loop gain
     // of 4, but partials of different strings never coincide within their ~0.1-1 Hz bandwidths

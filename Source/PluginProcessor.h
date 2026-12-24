@@ -5,6 +5,9 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "dsp/ResonanceVerbCore.h"
 #include "PresetManager.h"
+#include "ChordLane.h"
+#include "NoteTuning.h"
+#include "ABCompare.h"
 
 class ResonanceVerbProcessor final : public juce::AudioProcessor,
                                      private juce::AudioProcessorParameter::Listener,
@@ -48,6 +51,10 @@ public:
     // ---- undo / redo (message thread). Records UI/host-UI gestures and preset loads;
     //      automation and MIDI-CC movements are deliberately not recorded.
     juce::UndoManager& getUndoManager() noexcept { return undoManager; }
+    ABCompare& getABCompare() noexcept { return abCompare; }
+    /** Gestures of several parameters that belong together become one undo step */
+    void setJoinGestures (bool on) noexcept { joinGestures = on; joinedOne = false; }
+    static juce::String decayPointId (int i) { return "decay" + juce::String (i + 1); }
     std::vector<float> captureValues() const;
     void applyValuesWithUndo (const juce::String& actionName, const std::vector<float>& values);
 
@@ -74,6 +81,11 @@ public:
     {
         return note >= 0 && note < 128 ? stringEnergy[(size_t) note].load (std::memory_order_relaxed) : 0.0f;
     }
+    /** The chord that Follow has found, e.g. "Cmaj7", or an empty string */
+    juce::String getFollowedChordName() const;
+    /** The step of the chord lane that is playing, or -1 */
+    int getLaneStep() const noexcept { return laneStep.load (std::memory_order_relaxed); }
+    NoteTuning noteTuning;   // Scala scales and MTS-ESP; saved with the session
     bool isStringOpen (int note) const noexcept
     {
         return note >= 0 && note < 128 && stringOpen[(size_t) note].load (std::memory_order_relaxed);
@@ -84,6 +96,7 @@ private:
     friend struct StateChangeAction;
 
     void pullParameters();
+    int updateLane (int position, int end);
     void handleMidi (const juce::MidiMessage&);
     void applyValues (const std::vector<float>&);   // no undo recording
 
@@ -93,13 +106,15 @@ private:
 
     rv::ResonanceVerbCore core;
     rv::CoreParams params;
-    std::atomic<int> activeVoices { 0 };
+    std::atomic<int> activeVoices { 0 }, followedChord { -1 }, laneStep { -1 };
+    double songBeats = 0.0, beatsPerSample = 0.0, barBeats = 4.0;   // of this block; no movement while the song is stopped
     std::array<std::atomic<float>, 128> stringEnergy {};
     std::array<std::atomic<bool>, 128> stringOpen {};
     juce::AudioBuffer<float> sidechainCopy;   // sidechain channels may alias main outputs
 
     // undo
     juce::UndoManager undoManager { 0, 200 };   // keep the last 200 transactions
+    ABCompare abCompare { *this, { "MIDIMAP" } };
     std::vector<float> gestureStartValues;
     bool recordingSuppressed = false;
 
@@ -120,6 +135,7 @@ private:
     juce::Array<juce::AudioProcessorParameter*> parameterList;
     std::array<std::atomic<int>, 128> ccToParam;
     std::atomic<int> learnTarget { -1 };
+    bool joinGestures = false, joinedOne = false;
     std::atomic<int> midiMapVersion { 0 };
 
     struct Raw
@@ -131,7 +147,10 @@ private:
             *mode, *scaleRoot, *scale, *scaleLow, *scaleHigh, *pedal, *freeze,
             *blur, *blurSize, *blurTail, *blurMod,
             *preDelay, *lowCut, *tilt, *duck, *duckRel,
-            *thr, *ratio, *atk, *rel, *makeup, *width, *mix, *out;
+            *thr, *ratio, *atk, *rel, *makeup, *width, *mix, *out, *follow, *followTime, *strSet, *prepared, *bow;
+        std::array<std::atomic<float>*, rv::ResonatorSettings::kDecayPoints> decayPoints;
+        std::atomic<float> *laneOn, *laneLength, *laneCount;
+        std::array<std::atomic<float>*, ChordLane::kSteps> laneSteps;
     } raw {};
 
     JUCE_DECLARE_WEAK_REFERENCEABLE (ResonanceVerbProcessor)

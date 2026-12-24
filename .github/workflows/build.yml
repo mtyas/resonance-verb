@@ -49,34 +49,35 @@ jobs:
                 -DRV_HOMEPAGE="https://github.com/${{ github.repository }}"
 
       - name: Build plugins and tests
-        run: cmake --build build --config Release --parallel --target ResonanceVerb_All ResonanceVerb_CLAP rv_render rv_plugin_tests rv_clap_state_check
+        shell: bash
+        run: .github/scripts/run.sh cmake --build build --config Release --parallel 4 --target ResonanceVerb_All ResonanceVerb_CLAP rv_render rv_plugin_tests rv_clap_state_check
 
       - name: DSP tests (physics, stability, SIMD, benchmark)
         shell: bash
         working-directory: build
         run: |
           EXE=$(find . -type f \( -name rv_render -o -name rv_render.exe \) | head -1)
-          "$EXE"
+          ../.github/scripts/run.sh "$EXE"
 
       - name: Plugin tests (undo, presets, MIDI learn, state)
         shell: bash
         run: |
           EXE=$(find build -type f \( -name rv_plugin_tests -o -name rv_plugin_tests.exe \) -path '*artefacts*' | head -1)
-          if [ "$RUNNER_OS" = "Linux" ]; then xvfb-run -a "$EXE"; else "$EXE"; fi
+          if [ "$RUNNER_OS" = "Linux" ]; then .github/scripts/run.sh xvfb-run -a "$EXE"; else .github/scripts/run.sh "$EXE"; fi
 
       - name: Validate VST3 with pluginval
         shell: bash
         run: |
           VST3="build/ResonanceVerb_artefacts/Release/VST3/Resonance Verb.vst3"
           case "$RUNNER_OS" in
-            macOS)   curl -sL -o pv.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip
-                     unzip -q pv.zip && PV=pluginval.app/Contents/MacOS/pluginval ;;
-            Windows) curl -sL -o pv.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip
-                     unzip -q pv.zip && PV=./pluginval.exe ;;
-            Linux)   curl -sL -o pv.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Linux.zip
-                     unzip -q pv.zip && PV="xvfb-run -a ./pluginval" ;;
+            macOS)   PV=pluginval.app/Contents/MacOS/pluginval ;;
+            Windows) PV=./pluginval.exe ;;
+            Linux)   PV="xvfb-run -a ./pluginval" ;;
           esac
-          $PV --strictness-level 10 --validate-in-process --skip-gui-tests --timeout-ms 600000 --validate "$VST3"
+          .github/scripts/run.sh curl -fsSL --retry 5 --retry-all-errors -o pv.zip "https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_$RUNNER_OS.zip"
+          .github/scripts/run.sh cmake -E tar xf pv.zip
+          chmod +x "${PV##* }"
+          .github/scripts/run.sh $PV --strictness-level 10 --validate-in-process --skip-gui-tests --timeout-ms 600000 --validate "$VST3"
 
       - name: CLAP state round-trip (own host)
         shell: bash

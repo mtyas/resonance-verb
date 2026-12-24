@@ -244,10 +244,285 @@ Panel::Panel (juce::String t, ResonanceVerbProcessor& p,
     }
 }
 
+// ---------------------------------------------------------------- chord lane
+ChordLaneStrip::ChordLaneStrip (ResonanceVerbProcessor& p) : proc (p), onAtt (p.apvts, "laneOn", onButton)
+{
+    onButton.setClickingTogglesState (true);
+    onButton.setTitle ("Chord lane");
+    onButton.setTooltip ("Open the strings of these chords, between Low and High, in time with the song. While the song is stopped, the chord at its position stays open");
+    onButton.setColour (juce::TextButton::buttonOnColourId, colours::brass);
+    onButton.setColour (juce::TextButton::textColourOnId, colours::background);
+    lengthBox.addItemList (ChordLane::lengthNames(), 1);
+    lengthBox.setTitle ("Chord length");
+    lengthBox.setTooltip ("How long each chord lasts");
+    for (int i = 1; i <= ChordLane::kSteps; ++i)
+        countBox.addItem (i == 1 ? juce::String ("1 chord") : juce::String (i) + " chords", i);
+    countBox.setTitle ("Number of chords");
+    countBox.setTooltip ("How many chords there are before the lane starts again");
+    lengthAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "laneLen", lengthBox);
+    countAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "laneCount", countBox);
+    for (auto* c : std::initializer_list<juce::Component*> { &onButton, &lengthBox, &countBox }) addAndMakeVisible (c);
+    for (int i = 0; i < ChordLane::kSteps; ++i)
+    {
+        auto& b = steps[(size_t) i];
+        b.setTitle ("Chord " + juce::String (i + 1));
+        b.setTooltip ("Choose a chord. Keep stays on the chord before; None closes the strings");
+        b.onClick = [this, i] { showMenu (i); };
+        addAndMakeVisible (b);
+    }
+    timerCallback();
+    startTimerHz (20);
+}
+
+void ChordLaneStrip::paint (juce::Graphics& g)
+{
+    g.setColour (colours::panel);
+    g.fillRoundedRectangle (getLocalBounds().toFloat(), 5.0f);
+    if (playing >= 0 && playing < (int) steps.size())
+    {
+        g.setColour (colours::brass);
+        g.fillRect (steps[(size_t) playing].getBounds().withY (getHeight() - 3).withHeight (2).reduced (4, 0));
+    }
+}
+
+void ChordLaneStrip::resized()
+{
+    auto area = getLocalBounds().reduced (4, 4);
+    onButton.setBounds (area.removeFromLeft (76));
+    area.removeFromLeft (4);
+    lengthBox.setBounds (area.removeFromLeft (92));
+    area.removeFromLeft (4);
+    countBox.setBounds (area.removeFromLeft (100));
+    area.removeFromLeft (8);
+    for (int i = 0; i < ChordLane::kSteps; ++i)
+        steps[(size_t) i].setBounds (area.getX() + area.getWidth() * i / ChordLane::kSteps, area.getY(), area.getWidth() / ChordLane::kSteps - 4, area.getHeight());
+}
+
+void ChordLaneStrip::showMenu (int step)
+{
+    const auto names = ChordLane::stepNames();
+    const int now = ChordLane::choiceOf (proc.apvts.getRawParameterValue (ChordLane::stepId (step)));
+    const int shapes = (int) rv::ChordFollower::shapes().size();
+    const auto choose = [safe = juce::Component::SafePointer<ChordLaneStrip> (this), step] (int choice)
+    {
+        return [safe, step, choice] { if (safe != nullptr) safe->setStep (step, choice); };
+    };
+    juce::PopupMenu menu;
+    menu.addItem ("Keep the chord before", true, now == ChordLane::kKeep, choose (ChordLane::kKeep));
+    menu.addItem ("None", true, now == ChordLane::kNone, choose (ChordLane::kNone));
+    menu.addSeparator();
+    for (int root = 0; root < 12; ++root)
+    {
+        juce::PopupMenu chords;
+        for (int s = 0; s < shapes; ++s)
+        {
+            const int choice = ChordLane::choiceFor (root, s);
+            chords.addItem (names[choice], true, now == choice, choose (choice));
+        }
+        menu.addSubMenu (names[ChordLane::choiceFor (root, 0)], chords, true, nullptr,
+                         now >= ChordLane::choiceFor (root, 0) && now < ChordLane::choiceFor (root, 0) + shapes);
+    }
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&steps[(size_t) step]));
+}
+
+void ChordLaneStrip::setStep (int step, int choice)
+{
+    auto* p = proc.apvts.getParameter (ChordLane::stepId (step));
+    p->beginChangeGesture();
+    p->setValueNotifyingHost (p->convertTo0to1 ((float) choice));
+    p->endChangeGesture();
+    timerCallback();
+}
+
+void ChordLaneStrip::timerCallback()
+{
+    const bool on = proc.apvts.getRawParameterValue ("laneOn")->load() > 0.5f;
+    const int count = ChordLane::choiceOf (proc.apvts.getRawParameterValue ("laneCount")) + 1;
+    for (int i = 0; i < ChordLane::kSteps; ++i)
+    {
+        const int choice = ChordLane::choiceOf (proc.apvts.getRawParameterValue (ChordLane::stepId (i)));
+        steps[(size_t) i].setButtonText (choice == ChordLane::kKeep ? juce::String ("-")
+                                         : proc.apvts.getParameter (ChordLane::stepId (i))->getCurrentValueAsText());
+        steps[(size_t) i].setVisible (i < count);
+        steps[(size_t) i].setAlpha (on ? 1.0f : 0.5f);
+    }
+    if (const int step = proc.getLaneStep(); step != playing)
+    {
+        playing = step;
+        repaint();
+    }
+}
+
+// ---------------------------------------------------------------- decay curve
+DecayCurve::DecayCurve (ResonanceVerbProcessor& p, juce::MidiKeyboardComponent& k) : proc (p), keyboard (k)
+{
+    for (int i = 0; i < (int) params.size(); ++i)
+        params[(size_t) i] = proc.apvts.getParameter (ResonanceVerbProcessor::decayPointId (i));
+    setTitle ("Decay by register");
+    setTooltip ("Draw how long the strings of each register ring: above the line longer, below it shorter than Decay says. Double-click to make it flat");
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    startTimerHz (20);
+}
+
+DecayCurve::~DecayCurve()
+{
+    release();
+}
+
+rv::ResonatorSettings DecayCurve::current() const
+{
+    rv::ResonatorSettings s;
+    for (size_t i = 0; i < params.size(); ++i)
+        s.decayCurve[i] = params[i]->convertFrom0to1 (params[i]->getValue());
+    return s;
+}
+
+float DecayCurve::xOf (int point) const
+{
+    return keyboard.getRectangleForKey ((int) rv::ResonatorSettings::decayPointNote (point)).getCentreX();
+}
+
+int DecayCurve::nearestPoint (float x) const
+{
+    int best = 0;
+    for (int i = 1; i < (int) params.size(); ++i)
+        if (std::abs (xOf (i) - x) < std::abs (xOf (best) - x)) best = i;
+    return best;
+}
+
+void DecayCurve::paint (juce::Graphics& g)
+{
+    const auto area = getLocalBounds().toFloat().reduced (0.5f, 2.0f);
+    g.setColour (colours::panel);
+    g.fillRoundedRectangle (area, 5.0f);
+    g.setColour (colours::panelEdge);
+    g.drawRoundedRectangle (area, 5.0f, 1.0f);
+    g.setColour (colours::track);
+    g.drawHorizontalLine ((int) area.getCentreY(), area.getX() + 4.0f, area.getRight() - 4.0f);
+
+    const auto s = current();
+    const auto yFor = [&] (float factor) { return area.getCentreY() - (area.getHeight() * 0.5f - 5.0f) * std::log10 (juce::jlimit (0.1f, 10.0f, factor)); };
+    juce::Path line;
+    for (float x = area.getX(); x <= area.getRight(); x += 2.0f)
+    {
+        // The note at this place; the points sit above their keys
+        int i = 0;
+        while (i < (int) params.size() - 2 && x > xOf (i + 1)) ++i;
+        const float note = rv::ResonatorSettings::decayPointNote (i) + 18.0f * (x - xOf (i)) / (xOf (i + 1) - xOf (i));
+        const float y = yFor (s.decayFactor (note));
+        if (line.isEmpty()) line.startNewSubPath (x, y); else line.lineTo (x, y);
+    }
+    auto fill = line;
+    fill.lineTo (area.getRight(), area.getCentreY());
+    fill.lineTo (area.getX(), area.getCentreY());
+    fill.closeSubPath();
+    g.setColour (colours::brass.withAlpha (0.18f));
+    g.fillPath (fill);
+    g.setColour (colours::brass);
+    g.strokePath (line, juce::PathStrokeType (1.6f));
+    for (int i = 0; i < (int) params.size(); ++i)
+    {
+        const bool lit = held[(size_t) i] || hover == i;
+        const auto dot = juce::Rectangle<float> (lit ? 9.0f : 6.0f, lit ? 9.0f : 6.0f).withCentre ({ xOf (i), yFor (s.decayCurve[(size_t) i]) });
+        g.setColour (lit ? colours::ivory : colours::brass);
+        g.fillEllipse (dot);
+    }
+
+    g.setFont (juce::FontOptions (11.0f));
+    g.setColour (colours::dimText);
+    const auto value = hover >= 0 ? params[(size_t) hover]->getName (32) + "  " + params[(size_t) hover]->getCurrentValueAsText() : juce::String ("Decay by register");
+    g.drawText (value, area.reduced (8.0f, 2.0f), juce::Justification::topRight);
+}
+
+void DecayCurve::setFrom (juce::Point<float> p)
+{
+    const float half = (float) getHeight() * 0.5f - 7.0f;
+    const auto set = [&] (int i, float y)
+    {
+        if (! std::exchange (held[(size_t) i], true)) params[(size_t) i]->beginChangeGesture();
+        const float factor = std::pow (10.0f, juce::jlimit (-1.0f, 1.0f, ((float) getHeight() * 0.5f - y) / half));
+        params[(size_t) i]->setValueNotifyingHost (params[(size_t) i]->convertTo0to1 (std::abs (factor - 1.0f) < 0.08f ? 1.0f : factor));
+    };
+    // A quick stroke passes points between two mouse positions
+    for (int i = 0; i < (int) params.size(); ++i)
+        if (const float x = xOf (i); (x > juce::jmin (last.x, p.x) && x < juce::jmax (last.x, p.x)))
+            set (i, juce::jmap (x, last.x, p.x, last.y, p.y));
+    hover = nearestPoint (p.x);
+    set (hover, p.y);
+    last = p;
+    repaint();
+}
+
+void DecayCurve::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu()) return;
+    proc.setJoinGestures (true);
+    last = e.position;
+    setFrom (e.position);
+}
+
+void DecayCurve::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! e.mods.isPopupMenu()) setFrom (e.position);
+}
+
+void DecayCurve::mouseUp (const juce::MouseEvent&) { release(); }
+
+void DecayCurve::release()
+{
+    for (size_t i = 0; i < params.size(); ++i)
+        if (std::exchange (held[i], false)) params[i]->endChangeGesture();
+    proc.setJoinGestures (false);
+}
+
+void DecayCurve::mouseDoubleClick (const juce::MouseEvent&)
+{
+    release();
+    proc.setJoinGestures (true);
+    for (auto* p : params)
+    {
+        p->beginChangeGesture();
+        p->setValueNotifyingHost (p->getDefaultValue());
+        p->endChangeGesture();
+    }
+    proc.setJoinGestures (false);
+    repaint();
+}
+
+void DecayCurve::mouseMove (const juce::MouseEvent& e)
+{
+    if (const int n = nearestPoint (e.position.x); n != hover) { hover = n; repaint(); }
+}
+
+void DecayCurve::mouseExit (const juce::MouseEvent&) { hover = -1; repaint(); }
+
+void DecayCurve::timerCallback()
+{
+    bool changed = false;
+    for (size_t i = 0; i < params.size(); ++i)
+        changed |= std::exchange (shown[i], params[i]->getValue()) != params[i]->getValue();
+    if (changed) repaint();
+}
+
+void Panel::addExtra (std::unique_ptr<juce::Component> component, const juce::String& text, int span)
+{
+    auto c = std::make_unique<Control>();
+    c->label = std::make_unique<juce::Label> (juce::String(), text);
+    c->label->setJustificationType (juce::Justification::centred);
+    c->label->setFont (juce::FontOptions (12.0f));
+    c->label->setColour (juce::Label::textColourId, colours::dimText);
+    c->label->setInterceptsMouseClicks (false, false);
+    c->widget = std::move (component);
+    c->span = span;
+    addAndMakeVisible (*c->label);
+    addAndMakeVisible (*c->widget);
+    controls.push_back (std::move (c));
+}
+
 void Panel::setLearnMode (bool on)
 {
     learnMode = on;
-    for (auto& c : controls) c->overlay->setVisible (on);
+    for (auto& c : controls) if (c->overlay != nullptr) c->overlay->setVisible (on);
     repaint();
 }
 
@@ -268,7 +543,7 @@ void Panel::paintOverChildren (juce::Graphics& g)
     if (learnMode) return;   // overlays show the mappings
     g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
     for (auto& c : controls)
-        if (const int cc = proc.getCcForParameter (c->parameterIndex); cc >= 0)
+        if (const int cc = c->parameterIndex >= 0 ? proc.getCcForParameter (c->parameterIndex) : -1; cc >= 0)
         {
             const auto badge = c->label->getBounds().removeFromRight (34).withHeight (14).toFloat();
             g.setColour (colours::brass.withAlpha (0.25f));
@@ -296,7 +571,7 @@ void Panel::resized()
         auto cell = juce::Rectangle<int> (area.getX() + col * cellW, area.getY() + row * rowH, cellW * c->span, rowH).reduced (3);
         if (dynamic_cast<juce::Slider*> (c->widget.get()) != nullptr && cell.getHeight() > 92)
             cell = cell.withSizeKeepingCentre (cell.getWidth(), 92);           // consistent knob size
-        c->overlay->setBounds (cell);
+        if (c->overlay != nullptr) c->overlay->setBounds (cell);
         c->label->setBounds (cell.removeFromTop (16));
         if (dynamic_cast<juce::Slider*> (c->widget.get()) != nullptr)
             c->widget->setBounds (cell.withSizeKeepingCentre (cell.getWidth(), juce::jmin (cell.getHeight(), 76)));
@@ -339,7 +614,7 @@ ResonanceVerbEditor::ResonanceVerbEditor (ResonanceVerbProcessor& p)
     freezeAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "freeze", freezeButton);
     freezeOverlay = std::make_unique<rvui::LearnOverlay> (proc, proc.apvts.getParameter ("freeze")->getParameterIndex(), "Freeze");
 
-    for (auto* c : std::initializer_list<juce::Component*> { &undoButton, &redoButton, &prevButton, &nextButton, &presetButton,
+    for (auto* c : std::initializer_list<juce::Component*> { &undoButton, &redoButton, &abButton, &prevButton, &nextButton, &presetButton,
                                                              &saveButton, &midiButton, &freezeButton, &keyboard })
         addAndMakeVisible (c);
     addChildComponent (*freezeOverlay);
@@ -351,17 +626,24 @@ ResonanceVerbEditor::ResonanceVerbEditor (ResonanceVerbProcessor& p)
         { "scaleRoot", "Root" }, { "scaleLow", "Low" }, { "scaleHigh", "High" } }));
     panels.push_back (std::make_unique<P> ("Input", proc, L {
         { "inHP", "High-Pass" }, { "inLP", "Low-Pass" }, { "drive", "Drive" }, { "excite", "Excite" },
-        { "exciteSrc", "Source" } }));
+        { "exciteSrc", "Source" }, { "follow", "Follow" }, { "followTime", "Follow Time" } }));
     panels.push_back (std::make_unique<P> ("Strings", proc, L {
         { "decay", "Decay" }, { "release", "Damper" }, { "hfDamp", "HF Damp" }, { "bright", "Bright" },
         { "detune", "Detune" }, { "inharm", "Inharm." }, { "velSens", "Velocity" }, { "spread", "Spread" },
         { "unison", "Unison" } }));
     panels.push_back (std::make_unique<P> ("Character", proc, L {
         { "halo", "Halo" }, { "doubleDecay", "Dbl Decay" }, { "body", "Body" }, { "bodySize", "Body Size" },
-        { "bleed", "Bleed" } }));
+        { "bleed", "Bleed" }, { "strSet", "String Set" }, { "prepared", "Prepared" }, { "bow", "E-Bow" } }));
     panels.push_back (std::make_unique<P> ("Tuning", proc, L {
         { "a4", "A4" }, { "stretch", "Stretch" }, { "bendRange", "Bend" },
         { "temper", "Temperament" }, { "root", "Temp. Root" } }));
+    {
+        auto button = std::make_unique<TuningButton> (proc.noteTuning, "Standard");
+        button->setTooltip ("Scala scales, keyboard maps and MTS-ESP. When one is in use, it replaces A4, Stretch and Temperament.");
+        button->onTuningChanged = [&p] { p.updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true)); };
+        tuningButton = button.get();
+        panels.back()->addExtra (std::move (button), "Scale", 2);
+    }
     panels.push_back (std::make_unique<P> ("Blur", proc, L {
         { "blur", "Amount" }, { "blurSize", "Size" }, { "blurTail", "Tail" }, { "blurMod", "Motion" } }));
     panels.push_back (std::make_unique<P> ("Space & Tone", proc, L {
@@ -374,7 +656,10 @@ ResonanceVerbEditor::ResonanceVerbEditor (ResonanceVerbProcessor& p)
         { "width", "Width" }, { "mix", "Dry/Wet" }, { "out", "Output" } }));
     for (auto& panel : panels) addAndMakeVisible (*panel);
 
-    setSize (1240, 790);
+    addAndMakeVisible (decayCurve);
+    addAndMakeVisible (chordLane);
+
+    setSize (1240, 850);
     timerCallback();
     startTimerHz (30);
 }
@@ -500,7 +785,8 @@ void ResonanceVerbEditor::paint (juce::Graphics& g)
     g.drawText ("RESONANCE VERB", title.removeFromTop (26), juce::Justification::bottomLeft);
     g.setColour (rvui::colours::dimText);
     g.setFont (juce::FontOptions (11.5f));
-    g.drawText ("sympathetic string resonator", title, juce::Justification::topLeft);
+    g.setColour (lastChordText.isEmpty() ? rvui::colours::dimText : rvui::colours::brass);
+    g.drawText (lastChordText.isEmpty() ? juce::String ("sympathetic string resonator") : lastChordText, title, juce::Justification::topLeft);
 
     auto m = meterArea;
     g.setColour (rvui::colours::ivory);
@@ -553,7 +839,9 @@ void ResonanceVerbEditor::resized()
     presetButton.setBounds (header.removeFromRight (250));
     header.removeFromRight (4);
     prevButton.setBounds (header.removeFromRight (28));
-    header.removeFromRight (14);
+    header.removeFromRight (12);
+    abButton.setBounds (header.removeFromRight (42));
+    header.removeFromRight (4);
     redoButton.setBounds (header.removeFromRight (54));
     header.removeFromRight (4);
     undoButton.setBounds (header.removeFromRight (54));
@@ -564,6 +852,10 @@ void ResonanceVerbEditor::resized()
     auto kb = area.removeFromTop (96).reduced (16, 4);
     keyboard.setBounds (kb);
     keyboard.setKeyWidth ((float) kb.getWidth() / 52.0f);   // 52 white keys, A0..C8
+
+    decayCurve.setBounds (area.removeFromTop (40).reduced (16, 0));
+    area.removeFromTop (4);
+    chordLane.setBounds (area.removeFromTop (34).reduced (16, 0));
 
     area.reduce (12, 8);
     panelArea = area;
@@ -582,6 +874,19 @@ void ResonanceVerbEditor::timerCallback()
     keyboard.repaint();
     repaint (meterArea);
     updateUndoButtons();
+
+    const int follow = (int) proc.apvts.getRawParameterValue ("follow")->load();
+    const auto chord = proc.getFollowedChordName();
+    const auto chordText = follow == 0 ? juce::String()
+                         : follow % 2 == 0 ? juce::String ("Following the notes")
+                         : chord.isEmpty() ? juce::String ("Listening for a chord") : "Following: " + chord;
+    if (chordText != lastChordText)
+    {
+        lastChordText = chordText;
+        repaint (0, 0, 240, 52);
+    }
+    if (tuningButton != nullptr)
+        tuningButton->setButtonText (proc.noteTuning.isMtsConnected() ? juce::String ("MTS-ESP") : proc.noteTuning.getName());
 
     auto& pm = proc.getPresetManager();
     const auto text = pm.getCurrent().name + (pm.isModified() ? " *" : "");

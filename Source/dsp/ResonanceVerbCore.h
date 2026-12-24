@@ -9,9 +9,11 @@
 //   MIDI mode   : key currently down
 //   Latch mode  : latched (a new chord, started after all keys were released, replaces the old one)
 //   Scale mode  : in the selected scale/chord within [low, high]  OR  key currently down
+//   Follow      : in the chord or notes heard in the input, within [low, high] (on top of any mode)
 // The core tracks these per note and only tells the bank when the union changes.
 #pragma once
 
+#include "ChordFollower.h"
 #include "Diffuser.h"
 #include "InputStage.h"
 #include "OutputStage.h"
@@ -39,6 +41,8 @@ struct CoreParams
     // performance
     StringsMode mode = StringsMode::Midi;
     int   scaleRoot = 0, scaleType = 1, scaleLow = 36, scaleHigh = 84;
+    int   follow = 0;            // 0 off, 1 chord, 2 notes, 3 chord from the sidechain, 4 notes from the sidechain
+    float followSeconds = 0.15f; // how long a change must last
     float pedal = 0.0f;          // automatable pedal, combined (max) with MIDI CC64
     bool  freeze = false;
     // character
@@ -63,6 +67,7 @@ public:
     void prepare (double sampleRate)
     {
         input.prepare (sampleRate);
+        follower.prepare (sampleRate);
         bank.prepare (sampleRate);
         body.prepare (sampleRate);
         diffuser.prepare (sampleRate);
@@ -75,7 +80,7 @@ public:
 
     void reset() noexcept
     {
-        input.reset(); bank.reset(); body.reset(); diffuser.reset(); output.reset();
+        input.reset(); follower.reset(); bank.reset(); body.reset(); diffuser.reset(); output.reset();
         preDelay.reset();
         preDelaySamples = preDelayTarget;
         clearHolders();
@@ -101,15 +106,20 @@ public:
         bank.setPedal (std::max (pedalParam, pedalMidi));
         bank.setFreeze (p.freeze);
 
-        const bool scaleChanged = p.mode != mode || p.scaleRoot != scaleRoot || p.scaleType != scaleType
+        followsSidechain = p.follow >= 3;
+        follower.set (p.follow == 0 ? ChordFollower::Off : p.follow % 2 == 1 ? ChordFollower::Chord : ChordFollower::Notes,
+                      p.followSeconds, p.tuning.a4Hz);
+
+        const bool scaleChanged = p.follow != follow || p.mode != mode || p.scaleRoot != scaleRoot || p.scaleType != scaleType
                                || p.scaleLow != scaleLow || p.scaleHigh != scaleHigh;
         if (scaleChanged || holdersDirty)
         {
             const bool leavingLatch = mode == StringsMode::Latch && p.mode != StringsMode::Latch;
-            mode = p.mode; scaleRoot = p.scaleRoot; scaleType = p.scaleType;
+            follow = p.follow; mode = p.mode; scaleRoot = p.scaleRoot; scaleType = p.scaleType;
             scaleLow = p.scaleLow; scaleHigh = p.scaleHigh;
             if (leavingLatch) latched.fill (0);
             rebuildScale();
+            rebuildFollowed();
             holdersDirty = false;
             for (int n = 0; n < 128; ++n) refresh (n);
         }
@@ -148,6 +158,15 @@ public:
     }
     void setSustain (bool on) noexcept { setPedalMidi (on ? 1.0f : 0.0f); }
 
+    /** Pitch classes that the chord lane opens between Low and High, on top of everything else */
+    void setLane (uint16_t mask) noexcept
+    {
+        if (mask == lane) return;
+        lane = mask;
+        rebuildFollowed();
+        for (int n = 0; n < 128; ++n) refresh (n);
+    }
+
     void allNotesOff() noexcept
     {
         midiDown.fill (0); latched.fill (0); keysDown = 0;
@@ -166,20 +185,29 @@ public:
     /** In-place on the main bus (right may be nullptr for mono). The sidechain is read-only
         and optional (scLeft == nullptr means not connected). */
     void process (float* left, float* right, int numSamples,
-                  const float* scLeft = nullptr, const float* scRight = nullptr) noexcept
+                  const float* scLeft = nullptr, const float* scRight = nullptr,
+                  float* wetOutLeft = nullptr, float* wetOutRight = nullptr) noexcept
     {
         for (int o = 0; o < numSamples; o += kChunk)
         {
             const int m = std::min (kChunk, numSamples - o);
             float* l = left + o;
             float* r = right != nullptr ? right + o : nullptr;
+            const float* heardL = followsSidechain && scLeft != nullptr ? scLeft + o : l;
+            const float* heardR = followsSidechain && scLeft != nullptr ? (scRight != nullptr ? scRight + o : nullptr) : r;
+            if (follower.process (heardL, heardR, m))
+            {
+                rebuildFollowed();
+                for (int n = 0; n < 128; ++n) refresh (n);
+            }
             input.process (l, r, scLeft != nullptr ? scLeft + o : nullptr,
                            scRight != nullptr ? scRight + o : nullptr, exciteSource, mono, m);
             applyPreDelay (m);
             bank.process (mono, wetL, wetR, m);
             body.process (mono, wetL, wetR, m);
             diffuser.process (wetL, wetR, m);
-            output.process (wetL, wetR, l, r, m);
+            output.process (wetL, wetR, l, r, m, wetOutLeft != nullptr ? wetOutLeft + o : nullptr,
+                            wetOutRight != nullptr ? wetOutRight + o : nullptr);
         }
     }
 
@@ -187,6 +215,8 @@ public:
     float getGainReductionDb() const noexcept  { return output.getGainReductionDb(); }
     float getDuckReductionDb() const noexcept  { return output.getDuckReductionDb(); }
     float getStringEnergy (int note) const noexcept { return bank.noteEnergy (note); }
+    /** root + 12 * ChordFollower shape, or -1 */
+    int   getFollowedChord() const noexcept { return follower.getChord(); }
     bool  isStringOpen (int note) const noexcept { return note >= 0 && note < 128 && open[(size_t) note]; }
 
 private:
@@ -230,10 +260,24 @@ private:
         }
     }
 
+    void rebuildFollowed() noexcept
+    {
+        followOn.fill (0);
+        const int lo = std::clamp (std::min (scaleLow, scaleHigh), 0, 127), hi = std::clamp (std::max (scaleLow, scaleHigh), 0, 127);
+        // Scale mode, Follow and the chord lane share the string budget
+        int count = (int) std::count (scaleOn.begin(), scaleOn.end(), (uint8_t) 1);
+        for (int n = lo; n <= hi && count < kMaxScaleStrings; ++n)
+            if ((follower.getMask() | lane) & (1 << (n % 12)))
+            {
+                followOn[(size_t) n] = 1;
+                if (! scaleOn[(size_t) n]) ++count;
+            }
+    }
+
     void refresh (int n, bool retrigger = false) noexcept
     {
         const size_t i = (size_t) n;
-        bool want = midiDown[i] != 0;
+        bool want = midiDown[i] != 0 || followOn[i] != 0;
         if (mode == StringsMode::Latch) want = want || latched[i];
         if (mode == StringsMode::Scale) want = want || scaleOn[i];
 
@@ -245,6 +289,7 @@ private:
     }
 
     InputStage input;
+    ChordFollower follower;
     ResonatorBank bank;
     SoundboardBody body;
     Diffuser diffuser;
@@ -252,11 +297,14 @@ private:
     float sr = 48000.0f, preDelayTarget = 0.0f, preDelaySamples = 0.0f, preDelaySmooth = 0.001f;
     OutputStage output;
 
-    std::array<uint8_t, 128> midiDown {}, latched {}, scaleOn {}, open {};
+    std::array<uint8_t, 128> midiDown {}, latched {}, scaleOn {}, followOn {}, open {};
     std::array<float, 128> velocity {};
     int keysDown = 0;
     StringsMode mode = StringsMode::Midi;
     int scaleRoot = 0, scaleType = 1, scaleLow = 36, scaleHigh = 84;
+    int follow = 0;
+    uint16_t lane = 0;
+    bool followsSidechain = false;
     bool holdersDirty = true;
     float pedalParam = 0.0f, pedalMidi = 0.0f;
     int exciteSource = InputStage::Main;
