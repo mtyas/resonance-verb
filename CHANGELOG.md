@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.0
 
 - **New window**: resizable, with pictures you can drag for the blur, the tone and the compressor, level meters, help for
   every control, fine turning with Shift, a right-click menu on every knob, and controls dimmed while they do nothing.
