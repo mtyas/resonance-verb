@@ -22,6 +22,7 @@ std::unique_ptr<APF> fp (const char* id, const char* name, NR range, float def, 
     const juce::String unit (unitIn);
     auto toText = [unit] (float v, int maxLen)
     {
+        if (std::abs (v) < 0.005f) v = 0.0f;    // no "-0.00"
         juce::String t;
         if (unit == "%")
             t = juce::String (juce::roundToInt (v * 100.0f)) + " %";
@@ -29,15 +30,18 @@ std::unique_ptr<APF> fp (const char* id, const char* name, NR range, float def, 
         {
             const float a = std::abs (v);
             const int decimals = unit == "st" ? 0
-                               : unit == "Hz" ? (a >= 1000.0f ? 0 : 1)
-                               : (a >= 100.0f ? 0 : (a >= 10.0f ? 1 : 2));
+                               : unit == "Hz" ? (a >= 999.95f ? 0 : 1)
+                               : (a >= 99.95f ? 0 : (a >= 9.995f ? 1 : 2));
             t = juce::String (v, decimals) + (unit.isEmpty() ? juce::String() : " " + unit);
         }
         return maxLen > 0 ? t.substring (0, maxLen) : t;
     };
     auto fromText = [unit] (const juce::String& t)
     {
-        const float v = t.retainCharacters ("-0123456789.").getFloatValue();
+        float v = t.retainCharacters ("-0123456789.").getFloatValue();
+        if (unit == "Hz" && t.containsIgnoreCase ("k")) v *= 1000.0f;      // "1.2 kHz"
+        if (unit == "s" && t.containsIgnoreCase ("ms")) v /= 1000.0f;
+        else if (unit == "ms" && t.containsIgnoreCase ("s") && ! t.containsIgnoreCase ("ms")) v *= 1000.0f;
         return unit == "%" ? v / 100.0f : v;
     };
     return std::make_unique<APF> (juce::ParameterID { id, 1 }, name, range, def,
@@ -585,6 +589,12 @@ void ResonanceVerbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
 
     float* L = buffer.getWritePointer (0);
     float* R = numOut > 1 ? buffer.getWritePointer (1) : nullptr;
+    const auto meter = [&] (size_t first)
+    {
+        for (int ch = 0; ch < 2; ++ch)
+            raise (peaks[first + (size_t) ch], buffer.getMagnitude (juce::jmin (ch, juce::jmax (0, numOut - 1)), 0, n));
+    };
+    meter (0);
 
     // The reverb on its own, for a separate mixer channel
     float* wetL = nullptr;
@@ -615,6 +625,11 @@ void ResonanceVerbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         handleMidi (meta.getMessage());
     }
     render (n);
+    meter (4);
+    const auto wet = core.takeWetPeaks();
+    raise (peaks[2], wet[0]);
+    raise (peaks[3], wet[1]);
+    raise (wetLevel, wet[2]);
 
     activeVoices.store (core.getActiveVoices(), std::memory_order_relaxed);
     followedChord.store (core.getFollowedChord(), std::memory_order_relaxed);
@@ -682,6 +697,7 @@ void ResonanceVerbProcessor::getStateInformation (juce::MemoryBlock& dest)
     auto* midiMap = root.createNewChildElement ("MIDIMAP");
     midiMap->setAttribute ("map", midiMapToString());
 
+    root.createNewChildElement ("WINDOW")->setAttribute ("width", editorWidth.load());
     root.createNewChildElement ("TUNING")->setAttribute ("data", noteTuning.toText());
 
     // Always written (deterministic output whichever thread the host saves from).
@@ -725,6 +741,7 @@ void ResonanceVerbProcessor::setStateInformation (const void* data, int size)
     if (auto* m = xml->getChildByName ("MIDIMAP"))
         midiMapFromString (m->getStringAttribute ("map"));
 
+    if (auto* w = xml->getChildByName ("WINDOW")) editorWidth = juce::jlimit (744, 2480, w->getIntAttribute ("width", 1240));
     if (auto* t = xml->getChildByName ("TUNING")) noteTuning.fromText (t->getStringAttribute ("data"));
     else noteTuning.setStandard();
 

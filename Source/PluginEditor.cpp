@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "PluginEditor.h"
 #include "PresetBrowser.h"
+#include "ControlHelp.h"
+#include "Graphs.h"
 
 namespace rvui
 {
@@ -30,7 +32,7 @@ LookAndFeel::LookAndFeel()
 void LookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos,
                                     float startAngle, float endAngle, juce::Slider& slider)
 {
-    const auto bounds = juce::Rectangle<int> (x, y, w, h).toFloat().reduced (4.0f);
+    const auto bounds = juce::Rectangle<int> (x, y, w, h).toFloat().reduced (2.0f);
     const float radius = juce::jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f;
     const auto centre = bounds.getCentre();
     const float lineW = juce::jmax (2.5f, radius * 0.14f);
@@ -45,13 +47,15 @@ void LookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int 
     if (slider.isEnabled())
     {
         juce::Path value;
-        value.addCentredArc (centre.x, centre.y, arcR, arcR, 0.0f, startAngle, angle, true);
+        const bool bipolar = slider.getProperties()["bipolar"];     // the arc grows from zero
+        const float zero = bipolar ? startAngle + (float) slider.valueToProportionOfLength (0.0) * (endAngle - startAngle) : startAngle;
+        value.addCentredArc (centre.x, centre.y, arcR, arcR, 0.0f, juce::jmin (zero, angle), juce::jmax (zero, angle), true);
         g.setColour (colours::brass);
         g.strokePath (value, juce::PathStrokeType (lineW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
     const float knobR = arcR - lineW * 1.4f;
-    g.setColour (colours::panelEdge.brighter (0.15f));
+    g.setColour (colours::panelEdge.brighter (slider.isMouseOverOrDragging() ? 0.4f : 0.15f));
     g.fillEllipse (centre.x - knobR, centre.y - knobR, knobR * 2.0f, knobR * 2.0f);
     const juce::Point<float> tip (centre.x + knobR * 0.8f * std::sin (angle), centre.y - knobR * 0.8f * std::cos (angle));
     g.setColour (colours::ivory);
@@ -67,6 +71,17 @@ StringKeyboard::StringKeyboard (ResonanceVerbProcessor& p)
     setVelocity (0.8f, true);
     setTitle ("String keyboard");
     setDescription ("Open strings glow with their resonance. Click a key to open that string.");
+}
+
+void StringKeyboard::refresh()
+{
+    bool changed = false;
+    for (int note = 21; note <= 108; ++note)
+    {
+        const int look = juce::roundToInt (glowFor (note) * 60.0f) * 2 + (proc.isStringOpen (note) ? 1 : 0);
+        changed |= std::exchange (drawn[(size_t) note], look) != look;
+    }
+    if (changed) repaint();
 }
 
 float StringKeyboard::glowFor (int note) const
@@ -100,8 +115,8 @@ void StringKeyboard::drawWhiteNote (int note, juce::Graphics& g, juce::Rectangle
     g.drawLine (area.getRight(), area.getY(), area.getRight(), area.getBottom(), 1.0f);
     if (note % 12 == 0)
     {
-        g.setColour (colours::dimText);
-        g.setFont (juce::FontOptions (10.0f));
+        g.setColour (colours::background.withAlpha (0.75f));
+        g.setFont (juce::FontOptions (10.5f));
         g.drawText (juce::MidiMessage::getMidiNoteName (note, true, true, 4),
                     area.withTrimmedBottom (6.0f).toNearestInt(), juce::Justification::centredBottom);
     }
@@ -182,7 +197,74 @@ void LearnOverlay::mouseDown (const juce::MouseEvent& e)
     if (auto* parent = getParentComponent()) parent->repaint();
 }
 
+// ---------------------------------------------------------------- knob
+Knob::Knob (ResonanceVerbProcessor& p, juce::RangedAudioParameter& pr)
+    : juce::Slider (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow), proc (p), param (pr)
+{
+    setTextBoxStyle (juce::Slider::TextBoxBelow, false, 76, 16);
+    setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+    setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
+    setColour (juce::Slider::textBoxTextColourId, colours::ivory);
+    setTitle (param.getName (64));
+    setTooltip (helpFor (param.getParameterID()));
+    setPopupDisplayEnabled (false, false, nullptr);
+    const auto range = param.getNormalisableRange();
+    getProperties().set ("bipolar", range.start < 0.0f && range.end > 0.0f);
+    setDoubleClickReturnValue (true, (double) param.convertFrom0to1 (param.getDefaultValue()));
+}
+
+void Knob::mouseDown (const juce::MouseEvent& e)
+{
+    if (! e.mods.isPopupMenu())
+    {
+        setMouseDragSensitivity (e.mods.isShiftDown() ? 1500 : 250);
+        juce::Slider::mouseDown (e);
+        return;
+    }
+    const int index = param.getParameterIndex(), cc = proc.getCcForParameter (index);
+    juce::PopupMenu m;
+    m.addSectionHeader (param.getName (64));
+    m.addItem ("Type a value...", [safe = juce::Component::SafePointer<Knob> (this)] { if (safe != nullptr) safe->showTextBox(); });
+    m.addItem ("Reset to " + param.getText (param.getDefaultValue(), 32), [safe = juce::Component::SafePointer<Knob> (this)]
+    {
+        if (safe == nullptr) return;
+        safe->param.beginChangeGesture();
+        safe->param.setValueNotifyingHost (safe->param.getDefaultValue());
+        safe->param.endChangeGesture();
+    });
+    m.addSeparator();
+    m.addItem ("MIDI Learn", [safe = juce::Component::SafePointer<Knob> (this), index]
+    {
+        if (safe == nullptr) return;
+        if (auto* editor = safe->findParentComponentOfClass<ResonanceVerbEditor>()) editor->setLearnMode (true);
+        safe->proc.startMidiLearn (index);
+    });
+    if (cc >= 0) m.addItem ("Forget CC " + juce::String (cc), [safe = juce::Component::SafePointer<Knob> (this), index] { if (safe != nullptr) safe->proc.clearMidiMapping (index); });
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this));
+}
+
+void Knob::mouseDrag (const juce::MouseEvent& e) { if (! e.mods.isPopupMenu()) juce::Slider::mouseDrag (e); }
+void Knob::mouseUp (const juce::MouseEvent& e) { if (! e.mods.isPopupMenu()) juce::Slider::mouseUp (e); }
+
 // ---------------------------------------------------------------- panel
+/** False while the other settings leave this one nothing to do */
+static bool isRelevant (const ResonanceVerbProcessor& proc, const juce::String& id)
+{
+    const auto value = [&] (const char* other) { return proc.apvts.getRawParameterValue (other)->load(); };
+    const bool scale = value ("mode") > 1.5f, follow = value ("follow") > 0.5f;
+    if (id == "scale" || id == "scaleRoot") return scale;
+    if (id == "scaleLow" || id == "scaleHigh") return scale || follow || value ("laneOn") > 0.5f;
+    if (id == "followTime") return follow;
+    if (id == "detune") return value ("unison") > 0.5f;
+    if (id == "bodySize") return value ("body") > 0.0f || value ("bleed") > 0.0f;
+    if (id == "a4" || id == "stretch" || id == "temper") return ! proc.noteTuning.isMtsConnected() && proc.noteTuning.getName() == "Standard";
+    if (id == "root") return isRelevant (proc, "temper") && value ("temper") > 0.5f;
+    if (id == "blurSize" || id == "blurTail" || id == "blurMod") return value ("blur") > 0.0f;
+    if (id == "duckRel") return value ("duck") > 0.0f;
+    if (id == "compThr" || id == "compAtk" || id == "compRel") return value ("compRatio") > 1.001f;
+    return true;
+}
+
 Panel::Panel (juce::String t, ResonanceVerbProcessor& p,
               std::vector<std::pair<juce::String, juce::String>> idsAndLabels)
     : proc (p), title (std::move (t))
@@ -199,9 +281,10 @@ Panel::Panel (juce::String t, ResonanceVerbProcessor& p,
 
         auto c = std::make_unique<Control>();
         c->parameterIndex = param->getParameterIndex();
+        c->id = id;
         c->label = std::make_unique<juce::Label> (id + "_label", text);
         c->label->setJustificationType (juce::Justification::centred);
-        c->label->setFont (juce::FontOptions (12.0f));
+        c->label->setFont (juce::FontOptions (13.0f));
         c->label->setColour (juce::Label::textColourId, colours::dimText);
         c->label->setInterceptsMouseClicks (false, false);
 
@@ -210,6 +293,7 @@ Panel::Panel (juce::String t, ResonanceVerbProcessor& p,
             auto box = std::make_unique<juce::ComboBox>();
             box->addItemList (choice->choices, 1);
             box->setTitle (param->getName (64));
+            box->setTooltip (helpFor (id));
             c->comboAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (apvts, id, *box);
             c->widget = std::move (box);
             c->span = 2;
@@ -223,15 +307,7 @@ Panel::Panel (juce::String t, ResonanceVerbProcessor& p,
         }
         else
         {
-            auto slider = std::make_unique<juce::Slider> (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow);
-            slider->setTextBoxStyle (juce::Slider::TextBoxBelow, false, 76, 16);
-            slider->setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-            slider->setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
-            slider->setColour (juce::Slider::textBoxTextColourId, colours::ivory);
-            slider->setTitle (param->getName (64));
-            slider->setPopupDisplayEnabled (false, false, nullptr);
-            slider->setDoubleClickReturnValue (true, (double) dynamic_cast<juce::RangedAudioParameter*> (param)
-                                                         ->convertFrom0to1 (param->getDefaultValue()));
+            auto slider = std::make_unique<Knob> (proc, *dynamic_cast<juce::RangedAudioParameter*> (param));
             c->sliderAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, id, *slider);
             c->widget = std::move (slider);
         }
@@ -294,8 +370,9 @@ void ChordLaneStrip::resized()
     area.removeFromLeft (4);
     countBox.setBounds (area.removeFromLeft (100));
     area.removeFromLeft (8);
-    for (int i = 0; i < ChordLane::kSteps; ++i)
-        steps[(size_t) i].setBounds (area.getX() + area.getWidth() * i / ChordLane::kSteps, area.getY(), area.getWidth() / ChordLane::kSteps - 4, area.getHeight());
+    const int count = juce::jmax (1, shownCount);
+    for (int i = 0; i < count; ++i)
+        steps[(size_t) i].setBounds (area.getX() + area.getWidth() * i / count, area.getY(), area.getWidth() / count - 4, area.getHeight());
 }
 
 void ChordLaneStrip::showMenu (int step)
@@ -346,6 +423,7 @@ void ChordLaneStrip::timerCallback()
         steps[(size_t) i].setVisible (i < count);
         steps[(size_t) i].setAlpha (on ? 1.0f : 0.5f);
     }
+    if (std::exchange (shownCount, count) != count) resized();
     if (const int step = proc.getLaneStep(); step != playing)
     {
         playing = step;
@@ -519,6 +597,21 @@ void Panel::addExtra (std::unique_ptr<juce::Component> component, const juce::St
     controls.push_back (std::move (c));
 }
 
+void Panel::setGraph (std::unique_ptr<juce::Component> picture)
+{
+    graph = std::move (picture);
+    addAndMakeVisible (*graph);
+}
+
+void Panel::updateRelevance()
+{
+    for (auto& c : controls)
+    {
+        const float alpha = c->id.isEmpty() || isRelevant (proc, c->id) ? 1.0f : 0.4f;
+        if (! juce::approximatelyEqual (c->widget->getAlpha(), alpha)) { c->widget->setAlpha (alpha); c->label->setAlpha (alpha); }
+    }
+}
+
 void Panel::setLearnMode (bool on)
 {
     learnMode = on;
@@ -557,18 +650,25 @@ void Panel::resized()
 {
     auto area = getLocalBounds().reduced (6);
     area.removeFromTop (20);
+    if (graph != nullptr) graph->setBounds (area.removeFromTop (area.getHeight() - 84).reduced (4, 2));
     constexpr int cols = 5;
     int cells = 0;
     for (auto& c : controls) cells += c->span;
     const int rows = juce::jmax (1, (cells + cols - 1) / cols);
-    const int cellW = area.getWidth() / cols;
     const int rowH = area.getHeight() / rows;
+    // How many cells each row holds; its controls share the whole width
+    std::vector<int> used { 0 };
+    for (auto& c : controls)
+    {
+        if (used.back() + c->span > cols) used.push_back (0);
+        used.back() += c->span;
+    }
 
     int col = 0, row = 0;
     for (auto& c : controls)
     {
         if (col + c->span > cols) { col = 0; ++row; }
-        auto cell = juce::Rectangle<int> (area.getX() + col * cellW, area.getY() + row * rowH, cellW * c->span, rowH).reduced (3);
+        auto cell = juce::Rectangle<int> (area.getX() + col * area.getWidth() / used[(size_t) row], area.getY() + row * rowH, area.getWidth() * c->span / used[(size_t) row], rowH).reduced (3);
         if (dynamic_cast<juce::Slider*> (c->widget.get()) != nullptr && cell.getHeight() > 92)
             cell = cell.withSizeKeepingCentre (cell.getWidth(), 92);           // consistent knob size
         if (c->overlay != nullptr) c->overlay->setBounds (cell);
@@ -616,8 +716,8 @@ ResonanceVerbEditor::ResonanceVerbEditor (ResonanceVerbProcessor& p)
 
     for (auto* c : std::initializer_list<juce::Component*> { &undoButton, &redoButton, &abButton, &prevButton, &nextButton, &presetButton,
                                                              &saveButton, &midiButton, &freezeButton, &keyboard })
-        addAndMakeVisible (c);
-    addChildComponent (*freezeOverlay);
+        canvas.addAndMakeVisible (c);
+    canvas.addChildComponent (*freezeOverlay);
 
     using P = rvui::Panel;
     using L = std::vector<std::pair<juce::String, juce::String>>;
@@ -654,12 +754,23 @@ ResonanceVerbEditor::ResonanceVerbEditor (ResonanceVerbProcessor& p)
         { "makeup", "Makeup" } }));
     panels.push_back (std::make_unique<P> ("Output", proc, L {
         { "width", "Width" }, { "mix", "Dry/Wet" }, { "out", "Output" } }));
-    for (auto& panel : panels) addAndMakeVisible (*panel);
+    panels[5]->setGraph (std::make_unique<rvui::BlurGraph> (proc));
+    panels[6]->setGraph (std::make_unique<rvui::ToneGraph> (proc));
+    panels[7]->setGraph (std::make_unique<rvui::DynamicsGraph> (proc));
+    panels[8]->setGraph (std::make_unique<rvui::LevelGraph> (proc));
+    for (auto& panel : panels) canvas.addAndMakeVisible (*panel);
 
-    addAndMakeVisible (decayCurve);
-    addAndMakeVisible (chordLane);
+    canvas.addAndMakeVisible (decayCurve);
+    canvas.addAndMakeVisible (chordLane);
+    addAndMakeVisible (canvas);
+    canvas.setSize (kWidth, kHeight);
+    layoutCanvas();
 
-    setSize (1240, 850);
+    const int width = proc.editorWidth.load();      // before the limits, which size the window
+    setResizable (true, true);
+    setResizeLimits (kWidth * 6 / 10, kHeight * 6 / 10, kWidth * 2, kHeight * 2);
+    getConstrainer()->setFixedAspectRatio ((double) kWidth / kHeight);
+    setSize (width, juce::roundToInt (width * (double) kHeight / kWidth));
     timerCallback();
     startTimerHz (30);
 }
@@ -677,7 +788,7 @@ void ResonanceVerbEditor::setBrowserVisible (bool show)
     {
         browser = std::make_unique<rvui::PresetBrowser> (proc);
         browser->onClose = [this] { setBrowserVisible (false); };
-        addChildComponent (*browser);
+        canvas.addChildComponent (*browser);
         browser->setBounds (panelArea);
     }
     if (browser == nullptr) return;
@@ -776,10 +887,9 @@ void ResonanceVerbEditor::updateUndoButtons()
     redoButton.setTooltip (um.canRedo() ? "Redo " + um.getRedoDescription() + "  (Shift+Cmd+Z / Ctrl+Y)" : juce::String ("Nothing to redo"));
 }
 
-void ResonanceVerbEditor::paint (juce::Graphics& g)
+void ResonanceVerbEditor::paintCanvas (juce::Graphics& g)
 {
-    g.fillAll (rvui::colours::background);
-    auto title = getLocalBounds().removeFromTop (52).reduced (16, 6).removeFromLeft (230);
+    auto title = canvas.getLocalBounds().removeFromTop (52).reduced (16, 6).removeFromLeft (230);
     g.setColour (rvui::colours::ivory);
     g.setFont (juce::FontOptions (22.0f, juce::Font::bold));
     g.drawText ("RESONANCE VERB", title.removeFromTop (26), juce::Justification::bottomLeft);
@@ -788,16 +898,13 @@ void ResonanceVerbEditor::paint (juce::Graphics& g)
     g.setColour (lastChordText.isEmpty() ? rvui::colours::dimText : rvui::colours::brass);
     g.drawText (lastChordText.isEmpty() ? juce::String ("sympathetic string resonator") : lastChordText, title, juce::Justification::topLeft);
 
-    auto m = meterArea;
-    g.setColour (rvui::colours::ivory);
+    const int ringing = proc.getActiveVoices();
+    g.setColour (ringing > 0 ? rvui::colours::glow : rvui::colours::dimText);
     g.setFont (juce::FontOptions (13.0f));
-    g.drawText (juce::String (proc.getActiveVoices()) + " / 64", m.removeFromLeft (64), juce::Justification::centredLeft);
-    const int meterW = m.getWidth() / 2;
-    drawMeter (g, m.removeFromLeft (meterW).reduced (4, 13), "COMP", proc.getGainReductionDb(), rvui::colours::brass);
-    drawMeter (g, m.removeFromLeft (meterW).reduced (4, 13), "DUCK", proc.getDuckReductionDb(), rvui::colours::ice);
+    g.drawText (ringing == 0 ? juce::String ("No strings ringing") : juce::String (ringing) + " of 64 strings ringing", stringsArea, juce::Justification::centredRight);
 }
 
-void ResonanceVerbEditor::paintOverChildren (juce::Graphics& g)
+void ResonanceVerbEditor::paintOverCanvas (juce::Graphics& g)
 {
     if (! learnMode) return;
     const auto banner = keyboard.getBounds().removeFromBottom (26).reduced (keyboard.getWidth() / 4, 0).toFloat();
@@ -809,23 +916,15 @@ void ResonanceVerbEditor::paintOverChildren (juce::Graphics& g)
                 banner, juce::Justification::centred);
 }
 
-void ResonanceVerbEditor::drawMeter (juce::Graphics& g, juce::Rectangle<int> r, const juce::String& name,
-                                     float reductionDb, juce::Colour c)
-{
-    g.setColour (rvui::colours::dimText);
-    g.setFont (juce::FontOptions (11.0f));
-    g.drawText (name, r.removeFromLeft (36), juce::Justification::centredLeft);
-    const auto bar = r.toFloat();
-    g.setColour (rvui::colours::track);
-    g.fillRoundedRectangle (bar, 3.0f);
-    const float amount = juce::jlimit (0.0f, 1.0f, -reductionDb / 24.0f);
-    g.setColour (c);
-    g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * amount), 3.0f);
-}
-
 void ResonanceVerbEditor::resized()
 {
-    auto area = getLocalBounds();
+    proc.editorWidth = getWidth();
+    canvas.setTransform (juce::AffineTransform::scale ((float) getWidth() / (float) kWidth));
+}
+
+void ResonanceVerbEditor::layoutCanvas()
+{
+    auto area = canvas.getLocalBounds();
     auto header = area.removeFromTop (52).reduced (16, 11);
     freezeButton.setBounds (header.removeFromRight (92));
     freezeOverlay->setBounds (freezeButton.getBounds().expanded (2));
@@ -847,7 +946,7 @@ void ResonanceVerbEditor::resized()
     undoButton.setBounds (header.removeFromRight (54));
     header.removeFromRight (14);
     header.removeFromLeft (236);
-    meterArea = header;
+    stringsArea = header;
 
     auto kb = area.removeFromTop (96).reduced (16, 4);
     keyboard.setBounds (kb);
@@ -871,8 +970,9 @@ void ResonanceVerbEditor::resized()
 
 void ResonanceVerbEditor::timerCallback()
 {
-    keyboard.repaint();
-    repaint (meterArea);
+    keyboard.refresh();
+    if (const int ringing = proc.getActiveVoices(); std::exchange (lastRinging, ringing) != ringing) canvas.repaint (stringsArea);
+    for (auto& panel : panels) panel->updateRelevance();
     updateUndoButtons();
 
     const int follow = (int) proc.apvts.getRawParameterValue ("follow")->load();
@@ -883,7 +983,7 @@ void ResonanceVerbEditor::timerCallback()
     if (chordText != lastChordText)
     {
         lastChordText = chordText;
-        repaint (0, 0, 240, 52);
+        canvas.repaint (0, 0, 240, 52);
     }
     if (tuningButton != nullptr)
         tuningButton->setButtonText (proc.noteTuning.isMtsConnected() ? juce::String ("MTS-ESP") : proc.noteTuning.getName());

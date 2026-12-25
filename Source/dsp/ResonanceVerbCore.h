@@ -212,6 +212,7 @@ public:
     }
 
     int   getActiveVoices() const noexcept     { return bank.activeVoiceCount(); }
+    std::array<float, 3> takeWetPeaks() noexcept { return output.takeWetPeaks(); }
     float getGainReductionDb() const noexcept  { return output.getGainReductionDb(); }
     float getDuckReductionDb() const noexcept  { return output.getDuckReductionDb(); }
     float getStringEnergy (int note) const noexcept { return bank.noteEnergy (note); }
