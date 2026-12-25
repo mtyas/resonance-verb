@@ -49,6 +49,8 @@ soundboard, and strings that pass energy to one another through the bridge.
 - Zero latency throughout.
 
 **Workflow**
+- **A resizable window with pictures you can drag** for the blur, the tone and the compressor, meters for the input, the
+  reverb and the output, and a tooltip for every control. Controls that do nothing at the moment are faint.
 - **Undo / redo** for every edit and preset load (⌘Z / ⇧⌘Z, Ctrl+Z / Ctrl+Y).
 - **Preset browser** with 22 factory presets, user presets, categories, search, favourites, import and Show Folder.
 - **MIDI learn on every control**, with mappings saved in your session and an optional default mapping.
