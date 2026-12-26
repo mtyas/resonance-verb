@@ -19,7 +19,8 @@ juce::RangedAudioParameter* ranged (juce::AudioProcessorParameter* p) { return d
 } // namespace
 
 PresetManager::PresetManager (juce::AudioProcessor& p, ApplyFn fn)
-    : processor (p), apply (std::move (fn)), settings (std::make_unique<juce::PropertiesFile> (settingsOptions()))
+    : processor (p), apply (std::move (fn)), settings (std::make_unique<juce::PropertiesFile> (settingsOptions())),
+      recent (settings->getFile().getSiblingFile ("last used.txt"))
 {
     rescan();
     current = presets.isEmpty() ? PresetInfo {} : presets.getReference (0);   // "Init"
@@ -42,6 +43,7 @@ void PresetManager::setUserDirectory (const juce::File& dir)
 void PresetManager::setSettingsFile (const juce::File& f)
 {
     settings = std::make_unique<juce::PropertiesFile> (f, settingsOptions());
+    recent = PresetKeys (f.getSiblingFile ("last used.txt"));
 }
 
 void PresetManager::rescan()
@@ -157,7 +159,34 @@ bool PresetManager::load (const PresetInfo& info)
     apply ("Load preset \"" + info.name + "\"", values);
     current = info;
     loadedValues = values;
+    recent.toFront (current.getKey());
     return true;
+}
+
+std::vector<int> PresetManager::listed (const juce::String& g) const
+{
+    std::vector<int> out;
+    if (g == lastUsed)
+    {
+        for (const auto& key : recent.get())
+            for (int i = 0; i < presets.size(); ++i)
+                if (presets.getReference (i).getKey() == key) { out.push_back (i); break; }
+        return out;
+    }
+    for (int i = 0; i < presets.size(); ++i)
+    {
+        const auto& p = presets.getReference (i);
+        if (g == everything || (g == favouriteOnes ? isFavourite (p) : g == factoryOnes ? p.isFactory : g == ownOnes ? ! p.isFactory : p.category == g))
+            out.push_back (i);
+    }
+    return out;
+}
+
+int PresetManager::currentIndex() const
+{
+    for (int i = 0; i < presets.size(); ++i)
+        if (presets.getReference (i).getKey() == current.getKey()) return i;
+    return -1;
 }
 
 bool PresetManager::loadFactory (int index)
@@ -171,11 +200,19 @@ bool PresetManager::loadFactory (int index)
 void PresetManager::loadNext (int direction)
 {
     if (presets.isEmpty()) return;
-    int idx = 0;
-    for (int i = 0; i < presets.size(); ++i)
-        if (presets.getReference (i).getKey() == current.getKey()) { idx = i; break; }
-    idx = (idx + direction + presets.size()) % presets.size();
-    load (presets.getReference (idx));
+    const auto shown = listed (group);
+    const auto order = recent.get();   // stepping through the last used ones leaves their order alone
+    if (const int i = PresetKeys::step (shown.empty() ? listed (everything) : shown, currentIndex(), direction); i >= 0)
+        load (PresetInfo (presets.getReference (i)));
+    if (group == lastUsed)
+        for (int i = order.size(); --i >= 0;) recent.toFront (order[i]);
+}
+
+void PresetManager::loadRandom()
+{
+    const auto shown = listed (group);
+    if (const int i = PresetKeys::random (shown.empty() ? listed (everything) : shown, currentIndex()); i >= 0)
+        load (PresetInfo (presets.getReference (i)));
 }
 
 void PresetManager::restoreCurrent (const juce::String& key)
@@ -258,6 +295,21 @@ juce::Result PresetManager::rename (const PresetInfo& info, const juce::String& 
     if (! xml->writeTo (target)) return juce::Result::fail ("Couldn't write " + target.getFullPathName());
     if (target != info.file) info.file.deleteFile();   // replaced by the renamed copy
 
+    const auto newKey = target.getFullPathName();   // the star and the place among the last used go along
+    if (newKey != info.getKey())
+    {
+        if (isFavourite (info))
+        {
+            juce::StringArray favs;
+            favs.addLines (settings->getValue ("favourites"));
+            favs.removeString (info.getKey());
+            favs.addIfNotAlreadyThere (newKey);
+            settings->setValue ("favourites", favs.joinIntoString ("\n"));
+            settings->saveIfNeeded();
+        }
+        recent.rename (info.getKey(), newKey);
+    }
+
     const bool wasCurrent = current.getKey() == info.getKey();
     rescan();
     if (wasCurrent) { const auto keep = loadedValues; restoreCurrent (target.getFullPathName()); loadedValues = keep; }
@@ -269,6 +321,7 @@ juce::Result PresetManager::remove (const PresetInfo& info)
     if (info.isFactory) return juce::Result::fail ("Factory presets can't be deleted.");
     if (! info.file.moveToTrash()) return juce::Result::fail ("Couldn't move " + info.file.getFileName() + " to the Trash.");
     setFavourite (info, false);
+    recent.rename (info.getKey(), {});
     rescan();
     return juce::Result::ok();
 }

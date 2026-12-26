@@ -163,13 +163,15 @@ instrument). The main output does not change.
 
 ## Presets
 
-Click the preset name in the header to open the **browser**. **◀ / ▶** step through presets, and an asterisk (*)
+Click the preset name in the header to open the **browser**. **◀ / ▶** step through the presets
+of the group chosen there, and an asterisk (*)
 means you've changed something since loading. Moving *Freeze* or *Pedal* doesn't count as a change.
 
-- **Categories** on the left: All, Favourites, Factory, User, then each category.
+- **Groups** on the left: All, Favourites, Last Used, Factory, User, then each category. **Random** loads any preset of the chosen one.
 - **Search** matches name, category, author and description.
 - Click **☆** to favourite a preset. Click a column header to sort.
-- **Load** (or double-click / Enter); **Save As…** with name, category, author and description; **Rename…**;
+- **Click** a preset to load it, or go through them with the arrow keys; double-click or Enter also closes the browser.
+- **Save As…** with name, category, author and description; **Rename…**;
   **Delete** moves the file to the Trash or Recycle Bin, so you can restore it; **Import…** copies `.rvpreset`
   files into your folder; **Show Folder** opens it.
 - The header's **Save** button overwrites the current *user* preset, or opens Save As for a factory preset.

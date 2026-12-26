@@ -8,6 +8,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <optional>
 #include "FactoryPresets.h"
+#include "PresetKeys.h"
 
 namespace rv
 {
@@ -39,10 +40,21 @@ public:
     juce::File getUserDirectory() const;
     void setUserDirectory (const juce::File& dir);   // tests / custom locations
 
+    // ---- the browser's groups: these, or a category. The arrows and Random stay within the chosen one
+    static constexpr const char* everything = "All Presets";
+    static constexpr const char* favouriteOnes = "Favourites";
+    static constexpr const char* lastUsed = "Last Used";
+    static constexpr const char* factoryOnes = "Factory";
+    static constexpr const char* ownOnes = "User";
+    std::vector<int> listed (const juce::String& group) const;   // indices into getAll()
+    const juce::String& getGroup() const noexcept { return group; }
+    void setGroup (const juce::String& g) { group = g; }
+
     // ---- current preset
     bool load (const PresetInfo&);
     bool loadFactory (int index);
     void loadNext (int direction);
+    void loadRandom();
     const PresetInfo& getCurrent() const noexcept { return current; }
     bool isModified() const;
     /** Restores "current" after a session reload without touching parameter values. */
@@ -80,5 +92,8 @@ private:
     std::vector<float> loadedValues;
     juce::File userDirOverride;
     std::unique_ptr<juce::PropertiesFile> settings;
+    PresetKeys recent;
+    juce::String group = everything;
+    int currentIndex() const;
 };
 } // namespace rv

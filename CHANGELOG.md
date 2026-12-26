@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Preset browser: the presets you used last, Random, a count for every group, and a click (or the arrow keys) loads.
+  ◀ / ▶ stay within the group chosen in the browser. A renamed preset keeps its star.
+
 ## 0.10.0
 
 - **New window**: resizable, with pictures you can drag for the blur, the tone and the compressor, level meters, help for

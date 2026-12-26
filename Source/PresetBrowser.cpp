@@ -6,8 +6,7 @@ namespace rvui
 {
 namespace
 {
-const juce::String allItem = "All Presets", favItem = juce::String::fromUTF8 ("\xe2\x98\x85 Favourites"),
-                   factoryItem = "Factory", userItem = "User";
+constexpr int builtInGroups = 5;   // all, favourites, last used, factory, user; the categories follow
 
 void styleEditor (juce::TextEditor& e)
 {
@@ -140,6 +139,8 @@ PresetBrowser::PresetBrowser (ResonanceVerbProcessor& p)
     header.setColour (juce::TableHeaderComponent::textColourId, colours::ivory);
     header.setColour (juce::TableHeaderComponent::outlineColourId, colours::panelEdge);
     table.setRowHeight (26);
+    for (auto* bar : { &table.getViewport()->getVerticalScrollBar(), &categories.getViewport()->getVerticalScrollBar() })
+        bar->setColour (juce::ScrollBar::thumbColourId, colours::brass.withAlpha (0.45f));
     table.setColour (juce::ListBox::backgroundColourId, colours::background.brighter (0.03f));
     table.setColour (juce::ListBox::outlineColourId, colours::panelEdge);
     table.setOutlineThickness (1);
@@ -158,7 +159,8 @@ PresetBrowser::PresetBrowser (ResonanceVerbProcessor& p)
     for (auto* c : std::initializer_list<juce::Component*> { &detailName, &detailMeta, &detailDescription })
         addAndMakeVisible (c);
 
-    loadButton.onClick   = [this] { loadSelected(); };
+    randomButton.onClick = [this] { presets.loadRandom(); refilter(); categories.repaint(); };
+    randomButton.setTooltip ("Loads any preset of this group");
     saveAsButton.onClick = [this] { showDialog (false); };
     renameButton.onClick = [this] { showDialog (true); };
     deleteButton.onClick = [this] { confirmDelete(); };
@@ -169,11 +171,10 @@ PresetBrowser::PresetBrowser (ResonanceVerbProcessor& p)
         presets.getUserDirectory().startAsProcess();
     };
     closeButton.onClick = [this] { if (onClose) onClose(); };
-    loadButton.setTooltip ("Load the selected preset (Enter or double-click)");
     deleteButton.setTooltip ("Move the selected user preset to the Trash");
     importButton.setTooltip ("Copy .rvpreset files into your user preset folder");
     folderButton.setTooltip (presets.getUserDirectory().getFullPathName());
-    for (auto* b : { &loadButton, &saveAsButton, &renameButton, &deleteButton, &importButton, &folderButton, &closeButton })
+    for (auto* b : { &randomButton, &saveAsButton, &renameButton, &deleteButton, &importButton, &folderButton, &closeButton })
         addAndMakeVisible (b);
 
     dialog.onCancel = [this] { dialog.setVisible (false); table.grabKeyboardFocus(); };
@@ -193,9 +194,10 @@ void PresetBrowser::refresh()
 
 void PresetBrowser::rebuildCategories()
 {
-    const auto previous = categoryItems[categories.getSelectedRow()];
-    categoryItems = { allItem, favItem, factoryItem, userItem };
-    categoryItems.addArray (presets.getCategories());
+    const auto previous = presets.getGroup();
+    categoryItems = { rv::PresetManager::everything, rv::PresetManager::favouriteOnes, rv::PresetManager::lastUsed,
+                      rv::PresetManager::factoryOnes, rv::PresetManager::ownOnes };
+    for (const auto& c : presets.getCategories()) categoryItems.addIfNotAlreadyThere (c);
     categories.updateContent();
     const int idx = juce::jmax (0, categoryItems.indexOf (previous));
     categories.selectRow (idx, true, true);
@@ -208,13 +210,9 @@ void PresetBrowser::refilter()
     const auto needle = search.getText().trim();
 
     rows.clearQuick();
-    for (int i = 0; i < all.size(); ++i)
+    for (const int i : presets.listed (cat))
     {
         const auto& p = all.getReference (i);
-        if (cat == favItem && ! presets.isFavourite (p)) continue;
-        if (cat == factoryItem && ! p.isFactory) continue;
-        if (cat == userItem && p.isFactory) continue;
-        if (cat != allItem && cat != favItem && cat != factoryItem && cat != userItem && p.category != cat) continue;
         if (needle.isNotEmpty() && ! (p.name.containsIgnoreCase (needle) || p.category.containsIgnoreCase (needle)
                                       || p.author.containsIgnoreCase (needle) || p.description.containsIgnoreCase (needle)))
             continue;
@@ -241,6 +239,7 @@ void PresetBrowser::refilter()
         });
     }
 
+    const juce::ScopedValueSetter<bool> quiet (filling, true);
     table.updateContent();
     const auto currentKey = presets.getCurrent().getKey();
     int select = -1;
@@ -268,8 +267,7 @@ void PresetBrowser::updateDetails()
                           : juce::String(),
                         juce::dontSendNotification);
     detailDescription.setText (p ? (p->description.isNotEmpty() ? p->description : juce::String ("No description."))
-                                 : juce::String ("Pick a preset on the left. Double-click or press Enter to load it."));
-    loadButton.setEnabled (p != nullptr);
+                                 : juce::String ("Click a preset to load it, or go through them with the arrow keys."));
     renameButton.setEnabled (p != nullptr && ! p->isFactory);
     deleteButton.setEnabled (p != nullptr && ! p->isFactory);
 }
@@ -306,20 +304,35 @@ void PresetBrowser::paintCell (juce::Graphics& g, int row, int col, int w, int h
 
 void PresetBrowser::cellClicked (int row, int col, const juce::MouseEvent&)
 {
-    if (col != favouriteCol || ! juce::isPositiveAndBelow (row, rows.size())) return;
+    if (col != favouriteCol || ! juce::isPositiveAndBelow (row, rows.size())) return;   // elsewhere, being selected has loaded it
     const auto& p = presets.getAll().getReference (rows[row]);
     presets.setFavourite (p, ! presets.isFavourite (p));
-    if (categoryItems[categories.getSelectedRow()] == favItem) refilter();
+    if (presets.getGroup() == rv::PresetManager::favouriteOnes) refilter();
     else table.repaintRow (row);
+    categories.repaint();
 }
 
 void PresetBrowser::cellDoubleClicked (int, int col, const juce::MouseEvent&)
 {
-    if (col != favouriteCol) loadSelected();
+    if (col != favouriteCol && onClose) onClose();
 }
 
-void PresetBrowser::selectedRowsChanged (int) { updateDetails(); }
-void PresetBrowser::returnKeyPressed (int)    { loadSelected(); }
+void PresetBrowser::selectedRowsChanged (int)
+{
+    if (! filling && ! starClicked()) loadSelected();
+    updateDetails();
+}
+
+// The star marks a preset without loading it
+bool PresetBrowser::starClicked() const
+{
+    const auto& mouse = juce::Desktop::getInstance().getMainMouseSource();
+    if (! mouse.isDragging() && ! juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) return false;
+    const auto x = table.getLocalPoint (nullptr, mouse.getScreenPosition()).x;
+    return x >= 0.0f && x < (float) table.getHeader().getColumnWidth (favouriteCol);
+}
+
+void PresetBrowser::returnKeyPressed (int) { if (onClose) onClose(); }
 
 void PresetBrowser::sortOrderChanged (int col, bool forwards)
 {
@@ -332,19 +345,30 @@ void PresetBrowser::CategoryModel::paintListBoxItem (int row, juce::Graphics& g,
 {
     if (selected) g.fillAll (colours::brass.withAlpha (0.28f));
     const auto item = owner.categoryItems[row];
-    const bool builtIn = row < 4;
+    const bool builtIn = row < builtInGroups;
     g.setColour (builtIn ? colours::ivory : colours::dimText);
     g.setFont (juce::FontOptions (14.0f, builtIn ? juce::Font::bold : juce::Font::plain));
-    g.drawText ((builtIn ? juce::String() : juce::String ("    ")) + item, 10, 0, w - 12, h, juce::Justification::centredLeft, true);
+    const auto name = (item == rv::PresetManager::favouriteOnes ? juce::String::fromUTF8 ("\xe2\x98\x85 ") : juce::String()) + item;
+    g.drawText ((builtIn ? juce::String() : juce::String ("    ")) + name, 10, 0, w - 46, h, juce::Justification::centredLeft, true);
+    g.setColour (colours::dimText);
+    g.setFont (juce::FontOptions (12.0f));
+    g.drawText (juce::String (owner.presets.listed (item).size()), w - 40, 0, 32, h, juce::Justification::centredRight);
+}
+
+void PresetBrowser::CategoryModel::selectedRowsChanged (int row)
+{
+    if (row >= 0) owner.presets.setGroup (owner.categoryItems[row]);
+    owner.refilter();
 }
 
 void PresetBrowser::loadSelected()
 {
-    if (const auto* p = selectedPreset())
+    if (const auto* p = selectedPreset(); p != nullptr && p->getKey() != presets.getCurrent().getKey())
     {
         const auto copy = *p;               // load() may rescan
         presets.load (copy);
         table.repaint();
+        categories.repaint();
     }
 }
 
@@ -480,6 +504,8 @@ void PresetBrowser::resized()
     top.removeFromLeft (90);
     closeButton.setBounds (top.removeFromRight (80));
     top.removeFromRight (10);
+    randomButton.setBounds (top.removeFromRight (90));
+    top.removeFromRight (10);
     search.setBounds (top.removeFromLeft (juce::jmin (420, top.getWidth())));
     area.removeFromTop (10);
 
@@ -496,7 +522,7 @@ void PresetBrowser::resized()
     detailDescription.setBounds (details);
     auto rowOf = [&buttons] { auto r = buttons.removeFromTop (30); buttons.removeFromTop (8); return r; };
     auto r1 = rowOf(), r2 = rowOf(), r3 = rowOf();
-    loadButton.setBounds (r1.removeFromLeft (r1.getWidth() / 2 - 4)); r1.removeFromLeft (8); saveAsButton.setBounds (r1);
+    saveAsButton.setBounds (r1);
     renameButton.setBounds (r2.removeFromLeft (r2.getWidth() / 2 - 4)); r2.removeFromLeft (8); deleteButton.setBounds (r2);
     importButton.setBounds (r3.removeFromLeft (r3.getWidth() / 2 - 4)); r3.removeFromLeft (8); folderButton.setBounds (r3);
 
