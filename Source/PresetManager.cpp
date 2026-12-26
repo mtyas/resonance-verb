@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "PresetManager.h"
 
+/** Moves a file to the bin. On Linux, JUCE does so only if there is a bin, and an account that never threw anything away has none yet */
+static bool moveToBin(const juce::File& file)
+{
+   #if JUCE_LINUX
+    if (! juce::File("~/.Trash").isDirectory())
+        juce::File("~/.local/share/Trash/files").createDirectory();
+   #endif
+    return file.moveToTrash();
+}
+
 namespace rv
 {
 namespace
@@ -319,7 +329,7 @@ juce::Result PresetManager::rename (const PresetInfo& info, const juce::String& 
 juce::Result PresetManager::remove (const PresetInfo& info)
 {
     if (info.isFactory) return juce::Result::fail ("Factory presets can't be deleted.");
-    if (! info.file.moveToTrash()) return juce::Result::fail ("Couldn't move " + info.file.getFileName() + " to the Trash.");
+    if (! moveToBin(info.file)) return juce::Result::fail ("Couldn't move " + info.file.getFileName() + " to the Trash.");
     setFavourite (info, false);
     recent.rename (info.getKey(), {});
     rescan();
