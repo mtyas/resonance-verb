@@ -4,6 +4,7 @@
 
 - Preset browser: the presets you used last, Random, a count for every group, and a click (or the arrow keys) loads.
   ◀ / ▶ stay within the group chosen in the browser. A renamed preset keeps its star.
+- Fixed: *Decay by register* drew its points but not its curve.
 
 ## 0.10.0
 

@@ -488,7 +488,7 @@ void DecayCurve::paint (juce::Graphics& g)
         while (i < (int) params.size() - 2 && x > xOf (i + 1)) ++i;
         const float note = rv::ResonatorSettings::decayPointNote (i) + 18.0f * (x - xOf (i)) / (xOf (i + 1) - xOf (i));
         const float y = yFor (s.decayFactor (note));
-        if (line.isEmpty()) line.startNewSubPath (x, y); else line.lineTo (x, y);
+        if (x <= area.getX()) line.startNewSubPath (x, y); else line.lineTo (x, y); // isEmpty() stays true until there is a line
     }
     auto fill = line;
     fill.lineTo (area.getRight(), area.getCentreY());
