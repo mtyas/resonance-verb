@@ -148,6 +148,9 @@ jobs:
         run: |
           gh release create "${GITHUB_REF_NAME}" dist/*.zip \
             --title "Resonance Verb ${GITHUB_REF_NAME}" --generate-notes --notes-file - <<'NOTES'
+          - **Preset browser**: last used, Random, a count for every group, and a click or the arrow keys load. The arrows in the header stay within the chosen group, and a renamed preset keeps its star.
+          - Fixed: *Decay by register* drew its points but not its curve.
+
           Unsigned builds. macOS: after copying the plugins, run
           `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/{VST3,Components,CLAP}/Resonance\ Verb.*`
           once (see the README). Windows may show a SmartScreen prompt.

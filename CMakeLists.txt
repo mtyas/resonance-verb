@@ -7,7 +7,7 @@ if(APPLE)
     set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Universal binary")
 endif()
 
-project(ResonanceVerb VERSION 0.10.0 LANGUAGES C CXX)
+project(ResonanceVerb VERSION 0.11.0 LANGUAGES C CXX)
 
 # Public project page (used for the LV2 URI and docs).
 set(RV_HOMEPAGE "https://github.com/mtyas/resonance-verb" CACHE STRING "Project homepage")

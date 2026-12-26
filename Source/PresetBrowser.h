@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Resonance Verb — preset browser: categories, search, favourites, sortable table,
+// Resonance Verb — preset browser: categories, search, favourites, last used, sortable table,
 // details pane, Save As / Rename / Delete (to Trash) / Import / Show Folder.
 #pragma once
 
@@ -67,7 +67,7 @@ private:
         explicit CategoryModel (PresetBrowser& o) : owner (o) {}
         int getNumRows() override { return owner.categoryItems.size(); }
         void paintListBoxItem (int row, juce::Graphics&, int w, int h, bool selected) override;
-        void selectedRowsChanged (int) override { owner.refilter(); }
+        void selectedRowsChanged (int) override;
         PresetBrowser& owner;
     };
 
@@ -76,6 +76,7 @@ private:
     void updateDetails();
     const rv::PresetInfo* selectedPreset() const;
     void loadSelected();
+    bool starClicked() const;
     void showDialog (bool rename);
     void saveWithFields (const SavePresetDialog::Fields&, bool overwrite);
     void confirmDelete();
@@ -91,7 +92,7 @@ private:
     juce::TableListBox table { "Presets", this };
     juce::Label detailName, detailMeta;
     juce::TextEditor detailDescription;
-    juce::TextButton loadButton { "Load" }, saveAsButton { "Save As..." }, renameButton { "Rename..." },
+    juce::TextButton randomButton { "Random" }, saveAsButton { "Save As..." }, renameButton { "Rename..." },
                      deleteButton { "Delete" }, importButton { "Import..." }, folderButton { "Show Folder" },
                      closeButton { "Close" };
     SavePresetDialog dialog;
@@ -100,6 +101,7 @@ private:
     juce::Array<int> rows;                    // indices into presets.getAll()
     int sortColumn = 0;                       // 0 = library order (factory first)
     bool sortForwards = true;
+    bool filling = false;                     // the list is being filled: a new selection loads nothing
     std::unique_ptr<juce::FileChooser> chooser;
 
     JUCE_DECLARE_WEAK_REFERENCEABLE (PresetBrowser)

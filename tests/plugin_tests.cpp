@@ -172,6 +172,29 @@ int main()
         check (r.wasOk() && ! file.existsAsFile() && pm.getUserDirectory().getChildFile ("Renamed Preset.rvpreset").existsAsFile()
                    && pm.getCurrent().name == "Renamed Preset",
                "Rename moves the file and keeps it current");
+        check (pm.isFavourite (pm.getCurrent()), "A renamed preset keeps its star");
+        {
+            auto at = [&] { for (int i = 0; i < pm.getAll().size(); ++i) if (pm.getAll()[i].getKey() == pm.getCurrent().getKey()) return i; return -1; };
+            check (pm.listed (rv::PresetManager::ownOnes).size() == 1 && pm.listed (rv::PresetManager::favouriteOnes).size() == 1
+                       && pm.listed (rv::PresetManager::lastUsed).front() == at(), "Own, favourite and last used presets have their groups");
+            const auto category = pm.getAll()[2].category;
+            const auto inside = pm.listed (category);
+            pm.setGroup (category);
+            pm.load (rv::PresetInfo (pm.getAll()[inside.front()]));
+            bool within = inside.size() > 1;
+            for (size_t i = 1; i <= inside.size(); ++i) { pm.loadNext (1); within &= at() == inside[i % inside.size()]; }
+            pm.loadNext (-1);
+            within &= at() == inside.back();
+            for (int i = 0; i < 20; ++i) { const int was = at(); pm.loadRandom(); within &= at() != was && pm.getCurrent().category == category; }
+            check (within, "The arrows and Random stay within the group", category);
+            pm.setGroup (rv::PresetManager::lastUsed);
+            const auto order = pm.listed (rv::PresetManager::lastUsed);
+            bool same = true;
+            for (size_t i = 1; i < order.size(); ++i) { pm.loadNext (1); same &= at() == order[i]; }
+            check (same && pm.listed (rv::PresetManager::lastUsed) == order, "Stepping through the last used presets keeps their order");
+            pm.setGroup (rv::PresetManager::everything);
+            pm.load (rv::PresetInfo (pm.getAll()[pm.listed (rv::PresetManager::ownOnes).front()]));
+        }
 
         const auto external = dir.getChildFile ("Shared.rvpreset");
         juce::XmlElement xml ("ResonanceVerbPreset");
