@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.0
 
 - Preset browser: the presets you used last, Random, a count for every group, and a click (or the arrow keys) loads.
   ◀ / ▶ stay within the group chosen in the browser. A renamed preset keeps its star.
